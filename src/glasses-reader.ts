@@ -2,7 +2,7 @@ import {
   CreateStartUpPageContainer,
   MenuContainerProperty,
   MenuItemProperty,
-  RebuildPageContainer,
+  OsEventTypeList,
   StartUpPageCreateResult,
   TextContainerProperty,
   TextContainerUpgrade,
@@ -15,15 +15,12 @@ import type { CategoryKey, NewsFeedPayload, NewsItem } from './types'
 
 type ReaderScreen = 'list' | 'detail'
 
-// Inner pixel dimensions accounting for paddingLength + borderWidth on both sides
-const LIST_FOCUS_INNER_W = 548 // 568 - 2*(6+2) - safety
-const LIST_SUB_INNER_W = 550   // 568 - 2*(6+1) - safety
-const DETAIL_TITLE_INNER_W = 550
-const DETAIL_BODY_INNER_W = 546 // 568 - 2*(8+1) - safety
-const DETAIL_BODY_MAX_LINES = 5 // 5 * 27px = 135px inside 150px inner height
+const BODY_WIDTH = 556 // 576 - 2*10 margins
+const BODY_MAX_LINES = 9 // 9 * 27px = 243px inside 250px container (zero overflow)
+const LIST_ITEM_MAX_LINES = 2
 const BLE_CALL_TIMEOUT_MS = 5000
 
-// Hardware gesture debounce tuned for G2 temple touchpad & R1 ring
+// Hardware gesture debouncing tuned for G2 temple touchpad & R1 ring
 const SAME_DIR_SCROLL_DEBOUNCE_MS = 260
 const CHANGE_DIR_SCROLL_DEBOUNCE_MS = 50
 const SCROLL_SUPPRESS_AFTER_TEXT_MS = 80
@@ -39,7 +36,7 @@ function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
 }
 
 /**
- * Wrap text into exact LVGL lines matching @evenrealities/pretext metrics.
+ * Wrap text into pixel-accurate LVGL lines matching @evenrealities/pretext.
  */
 function wrapLines(text: string, maxWidth: number): string[] {
   const normalized = text.replace(/\r\n/g, '\n').trim()
@@ -75,25 +72,46 @@ function wrapLines(text: string, maxWidth: number): string[] {
   return out
 }
 
-function fitToLines(text: string, maxWidth: number, maxLines: number): string {
-  const lines = wrapLines(text, maxWidth)
-  if (lines.length <= maxLines) {
-    return lines.join('\n') || ' '
+/**
+ * Compute a pixel-exact single-line horizontal divider rule (`───...`) that spans
+ * BODY_WIDTH cleanly without ever wrapping onto a second line.
+ */
+let cachedDivider: string | null = null
+function getDividerRule(): string {
+  if (cachedDivider) return cachedDivider
+  let lo = 8
+  let hi = 80
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    if (measureTextWrap('─'.repeat(mid), BODY_WIDTH - 4).lineCount <= 1) {
+      lo = mid
+    } else {
+      hi = mid - 1
+    }
   }
-  const kept = lines.slice(0, maxLines)
-  kept[maxLines - 1] = pxTruncate(`${kept[maxLines - 1]}…`, maxWidth)
-  return kept.join('\n')
+  cachedDivider = '─'.repeat(Math.max(8, lo))
+  return cachedDivider
 }
 
-function paginateForG2(text: string, maxWidth: number, maxLines: number): string[] {
-  const lines = wrapLines(text, maxWidth)
-  if (!lines.length) return ['暂无摘要']
-  const pages: string[] = []
-  for (let i = 0; i < lines.length; i += maxLines) {
-    const chunk = lines.slice(i, i + maxLines).join('\n').trim()
-    if (chunk) pages.push(chunk)
+/**
+ * Format a single list headline to naturally take 1 line when short or 2 lines when long.
+ */
+function formatListItemLines(title: string, selected: boolean): string[] {
+  const firstPrefix = selected ? '> ' : '  '
+  const contPrefix = '  '
+  const prefixW = measureTextWrap('> ', BODY_WIDTH).lineWidths[0] ?? 20
+  const innerW = BODY_WIDTH - prefixW - 4
+
+  const wrapped = wrapLines(title, innerW)
+  if (!wrapped.length) return [`${firstPrefix}(无标题)`]
+
+  if (wrapped.length <= LIST_ITEM_MAX_LINES) {
+    return wrapped.map((line, i) => `${i === 0 ? firstPrefix : contPrefix}${line}`)
   }
-  return pages.length > 0 ? pages : ['暂无摘要']
+
+  const kept = wrapped.slice(0, LIST_ITEM_MAX_LINES)
+  kept[LIST_ITEM_MAX_LINES - 1] = pxTruncate(`${kept[LIST_ITEM_MAX_LINES - 1]}…`, innerW)
+  return kept.map((line, i) => `${i === 0 ? firstPrefix : contPrefix}${line}`)
 }
 
 function buildContextMenu(): MenuContainerProperty {
@@ -112,15 +130,16 @@ function pad2(n: number): string {
 }
 
 /**
- * Even G2 Bordered-Card Editorial News Reader
+ * Adaptive Divider-Separated Editorial News Reader for Even G2
  *
- * - List View: 3 distinct rounded-border cards (fixed top-focus architecture).
- *   Card 1 has a bright 2px focus frame; Cards 2 & 3 sit below with subtle dim frames.
- *   Swiping updates only via `textContainerUpgrade` (zero rebuild flicker).
- * - Detail View: split into a dedicated bright Title box + dedicated Summary box.
- *   Swiping turns pages (or switches article if single-page); single tap advances to
- *   the next article; double tap returns cleanly to the list.
- * - Source switching lives in the native G2 contextual menu (tap then long press).
+ * - Single permanent 3-container page (`ev` + `hdr` + `body`) shared by BOTH
+ *   List View and Detail View -> ZERO `rebuildPageContainer`, ZERO screen flicker!
+ * - List View: Titles naturally occupy 1 line (if short) or 2 lines (if long),
+ *   separated by clean hairline `───` dividers. Swiping moves the `> ` cursor
+ *   item-by-item within the current viewport and only scrolls the list when the
+ *   cursor reaches the top/bottom edge.
+ * - Detail View: Adaptive 1-or-2-line title immediately followed by `───` divider
+ *   and summary body (automatically giving 1-line titles an extra line of summary!).
  */
 export class G2NewsReader {
   private readonly bridge: EvenAppBridge
@@ -130,8 +149,8 @@ export class G2NewsReader {
   private payload: NewsFeedPayload | null = null
   private category: CategoryKey = 'all'
   private screen: ReaderScreen = 'list'
-  private renderedScreen: ReaderScreen | null = null
   private selectedIndex = 0
+  private viewportStart = 0
   private detailPages: string[] = []
   private detailPageIndex = 0
 
@@ -164,7 +183,7 @@ export class G2NewsReader {
     this.unsubscribe = this.bridge.onEvenHubEvent((event) => {
       this.handleEvent(event)
     })
-    this.enqueueRender(() => this.renderCurrentScreen())
+    this.enqueueRender(() => this.initStartupPage())
   }
 
   destroy(): void {
@@ -176,8 +195,9 @@ export class G2NewsReader {
     this.category = cat
     this.screen = 'list'
     this.selectedIndex = 0
+    this.viewportStart = 0
     this.onCategoryChanged(cat)
-    this.enqueueRender(() => this.renderCurrentScreen())
+    this.enqueueRender(() => this.upgradeCurrentView())
   }
 
   updateFeed(payload: NewsFeedPayload): void {
@@ -186,6 +206,7 @@ export class G2NewsReader {
     const items = this.getFilteredItems()
     if (this.selectedIndex >= items.length) {
       this.selectedIndex = 0
+      this.viewportStart = 0
     }
     if (this.screen === 'detail') {
       if (!items.length) {
@@ -194,7 +215,7 @@ export class G2NewsReader {
         this.prepareDetailPages(items[this.selectedIndex])
       }
     }
-    this.enqueueRender(() => this.renderCurrentScreen())
+    this.enqueueRender(() => this.upgradeCurrentView())
   }
 
   private getFilteredItems(): NewsItem[] {
@@ -209,8 +230,35 @@ export class G2NewsReader {
     return CATEGORIES.find((c) => c.key === this.category) ?? CATEGORIES[0]
   }
 
+  /**
+   * Paginate Detail View with adaptive title lines:
+   * Page 1 starts with [Title (1 or 2 lines), Divider (1 line), Summary...].
+   * Subsequent pages (if summary is long) get all 9 lines for summary text.
+   */
   private prepareDetailPages(item: NewsItem): void {
-    this.detailPages = paginateForG2(item.summary, DETAIL_BODY_INNER_W, DETAIL_BODY_MAX_LINES)
+    const titleLines = wrapLines(item.title, BODY_WIDTH).slice(0, 2)
+    if (titleLines.length === 2 && wrapLines(item.title, BODY_WIDTH).length > 2) {
+      titleLines[1] = pxTruncate(`${titleLines[1]}…`, BODY_WIDTH)
+    }
+    const divider = getDividerRule()
+    const summaryLines = wrapLines(item.summary, BODY_WIDTH)
+
+    const firstPagePrefix = [...titleLines, divider]
+    const firstPageSummarySlots = Math.max(1, BODY_MAX_LINES - firstPagePrefix.length)
+
+    const pages: string[] = []
+    if (summaryLines.length <= firstPageSummarySlots) {
+      pages.push([...firstPagePrefix, ...summaryLines].join('\n'))
+    } else {
+      pages.push([...firstPagePrefix, ...summaryLines.slice(0, firstPageSummarySlots)].join('\n'))
+      let offset = firstPageSummarySlots
+      while (offset < summaryLines.length) {
+        pages.push(summaryLines.slice(offset, offset + BODY_MAX_LINES).join('\n'))
+        offset += BODY_MAX_LINES
+      }
+    }
+
+    this.detailPages = pages.length ? pages : [item.title]
     this.detailPageIndex = 0
   }
 
@@ -219,9 +267,59 @@ export class G2NewsReader {
     if (!items.length) return
     const clamped = ((index % items.length) + items.length) % items.length
     this.selectedIndex = clamped
+    this.ensureSelectedVisible(items)
     this.screen = 'detail'
     this.prepareDetailPages(items[clamped])
-    this.enqueueRender(() => this.renderCurrentScreen())
+    this.enqueueRender(() => this.upgradeCurrentView())
+  }
+
+  private itemLineCount(item: NewsItem): number {
+    return formatListItemLines(item.title, false).length
+  }
+
+  /**
+   * Compute how many consecutive items starting from `start` fit inside BODY_MAX_LINES
+   * when separated by 1-line hairline dividers.
+   */
+  private computeVisibleEnd(items: NewsItem[], start: number): number {
+    let used = 0
+    let idx = start
+    while (idx < items.length) {
+      const need = this.itemLineCount(items[idx]) + (idx > start ? 1 : 0)
+      if (used + need > BODY_MAX_LINES) {
+        if (idx === start) {
+          // Always show at least 1 item even if unexpectedly tall
+          idx++
+        }
+        break
+      }
+      used += need
+      idx++
+    }
+    return idx // exclusive
+  }
+
+  /**
+   * Keep viewport rock-steady while `selectedIndex` moves between already-visible items;
+   * only shift `viewportStart` minimally when the cursor moves past the top or bottom edge.
+   */
+  private ensureSelectedVisible(items: NewsItem[]): void {
+    if (!items.length) {
+      this.viewportStart = 0
+      return
+    }
+    this.viewportStart = Math.max(0, Math.min(this.viewportStart, items.length - 1))
+    if (this.selectedIndex < this.viewportStart) {
+      this.viewportStart = this.selectedIndex
+      return
+    }
+    while (this.viewportStart < this.selectedIndex) {
+      const end = this.computeVisibleEnd(items, this.viewportStart)
+      if (this.selectedIndex < end) {
+        return
+      }
+      this.viewportStart++
+    }
   }
 
   private shouldIgnoreScroll(dir: 'up' | 'down'): boolean {
@@ -258,44 +356,46 @@ export class G2NewsReader {
       return
     }
 
-    // 2. Scroll gestures (temple swipe up/down or R1 ring)
-    if (event.textEvent) {
-      const evType = event.textEvent.eventType ?? 0
-      if (evType === 2) {
-        if (this.shouldIgnoreScroll('down')) return
-        this.handleScroll(1)
-      } else if (evType === 1) {
-        if (this.shouldIgnoreScroll('up')) return
-        this.handleScroll(-1)
+    // 2. Unified gesture routing (handles both textEvent and sysEvent seamlessly)
+    const ev = event.textEvent ?? event.sysEvent
+    if (!ev) return
+    const evType = ev.eventType ?? OsEventTypeList.CLICK_EVENT
+
+    if (evType === OsEventTypeList.FOREGROUND_ENTER_EVENT) {
+      if (Date.now() - this.lastRefreshAt > 5 * 60 * 1000) {
+        void this.onRequestRefresh()
       }
       return
     }
 
-    // 3. System events (single tap, double tap, foreground)
-    if (event.sysEvent) {
-      const evType = event.sysEvent.eventType ?? 0
-      if (evType === 4) {
-        if (Date.now() - this.lastRefreshAt > 5 * 60 * 1000) {
-          void this.onRequestRefresh()
-        }
-        return
+    if (evType === OsEventTypeList.SCROLL_BOTTOM_EVENT) {
+      if (this.shouldIgnoreScroll('down')) return
+      this.handleScroll(1)
+      return
+    }
+
+    if (evType === OsEventTypeList.SCROLL_TOP_EVENT) {
+      if (this.shouldIgnoreScroll('up')) return
+      this.handleScroll(-1)
+      return
+    }
+
+    if (evType === OsEventTypeList.DOUBLE_CLICK_EVENT) {
+      if (this.shouldIgnoreTap()) return
+      if (this.screen === 'detail') {
+        this.screen = 'list'
+        this.enqueueRender(() => this.upgradeCurrentView())
+      } else {
+        this.enqueueRender(async () => {
+          await withTimeout(this.bridge.shutDownPageContainer(1), 'shutdown')
+        })
       }
-      if (evType === 3) {
-        if (this.shouldIgnoreTap()) return
-        if (this.screen === 'detail') {
-          this.screen = 'list'
-          this.enqueueRender(() => this.renderCurrentScreen())
-        } else {
-          this.enqueueRender(async () => {
-            await withTimeout(this.bridge.shutDownPageContainer(1), 'shutdown')
-          })
-        }
-        return
-      }
-      if (evType === 0) {
-        if (this.shouldIgnoreTap()) return
-        this.handleSingleTap()
-      }
+      return
+    }
+
+    if (evType === OsEventTypeList.CLICK_EVENT) {
+      if (this.shouldIgnoreTap()) return
+      this.handleSingleTap()
     }
   }
 
@@ -307,17 +407,18 @@ export class G2NewsReader {
       const next = Math.max(0, Math.min(items.length - 1, this.selectedIndex + delta))
       if (next !== this.selectedIndex) {
         this.selectedIndex = next
-        this.enqueueRender(() => this.renderCurrentScreen())
+        this.ensureSelectedVisible(items)
+        this.enqueueRender(() => this.upgradeCurrentView())
       }
       return
     }
 
-    // Detail View: turn summary pages when multi-page; switch article when single-page
+    // Detail View: turn pages if multi-page; switch article if single-page
     if (this.detailPages.length > 1) {
       const nextPage = Math.max(0, Math.min(this.detailPages.length - 1, this.detailPageIndex + delta))
       if (nextPage !== this.detailPageIndex) {
         this.detailPageIndex = nextPage
-        this.enqueueRender(() => this.renderCurrentScreen())
+        this.enqueueRender(() => this.upgradeCurrentView())
       }
     } else {
       this.openDetail(this.selectedIndex + delta)
@@ -334,8 +435,60 @@ export class G2NewsReader {
       this.openDetail(this.selectedIndex)
       return
     }
-    // Detail View: effortless single-tap to read the next article's summary
+    // Detail View: single tap jumps straight to the next article's summary
     this.openDetail(this.selectedIndex + 1)
+  }
+
+  private buildCurrentStrings(): { header: string; body: string } {
+    const items = this.getFilteredItems()
+    const meta = this.getCategoryMeta()
+
+    if (!items.length) {
+      return {
+        header: pxTruncate(`${meta.label}   长按菜单刷新`, BODY_WIDTH),
+        body: this.payload ? '当前频道暂无深度文章' : '正在加载深度资讯...',
+      }
+    }
+
+    const idx = Math.max(0, Math.min(items.length - 1, this.selectedIndex))
+    const cur = items[idx]
+
+    if (this.screen === 'detail') {
+      const pageHint =
+        this.detailPages.length > 1
+          ? `第${this.detailPageIndex + 1}/${this.detailPages.length}页 · 滑翻页`
+          : `轻点下篇 · 双击返回`
+      const header = pxTruncate(
+        `${cur.source} · ${pad2(idx + 1)}/${pad2(items.length)}   ${pageHint}`,
+        BODY_WIDTH,
+      )
+      const body = (this.detailPages[this.detailPageIndex] ?? cur.summary).slice(0, 1800)
+      return { header, body }
+    }
+
+    // List View: adaptive 1-or-2-line items separated by hairline dividers
+    this.ensureSelectedVisible(items)
+    const end = this.computeVisibleEnd(items, this.viewportStart)
+    const divider = getDividerRule()
+
+    const lines: string[] = []
+    for (let i = this.viewportStart; i < end; i++) {
+      if (i > this.viewportStart) {
+        lines.push(divider)
+      }
+      lines.push(...formatListItemLines(items[i].title, i === idx))
+    }
+
+    const arrows = `${this.viewportStart > 0 ? '▲' : ''}${end < items.length ? '▼' : ''}`
+    const header = pxTruncate(
+      `${meta.label} · ${pad2(idx + 1)}/${pad2(items.length)} · ${cur.source} ${arrows}  轻点摘要`,
+      BODY_WIDTH,
+    )
+
+    return {
+      header,
+      body: lines.join('\n'),
+    }
   }
 
   private enqueueRender(task: () => Promise<void>): void {
@@ -346,279 +499,103 @@ export class G2NewsReader {
       })
   }
 
-  private getListSlotContents(): { hdr: string; c1: string; c2: string; c3: string } {
-    const items = this.getFilteredItems()
-    const meta = this.getCategoryMeta()
-    if (!items.length) {
-      return {
-        hdr: pxTruncate(`${meta.label}   ·   长按菜单刷新`, 556),
-        c1: this.payload ? '当前频道暂无深度文章' : '正在加载深度资讯...',
-        c2: ' ',
-        c3: ' ',
-      }
-    }
+  private async initStartupPage(): Promise<void> {
+    if (this.started) return
+    const { header, body } = this.buildCurrentStrings()
 
-    const idx = Math.max(0, Math.min(items.length - 1, this.selectedIndex))
-    const cur = items[idx]
-    const next1 = items[idx + 1]
-    const next2 = items[idx + 2]
+    const containers: TextContainerProperty[] = [
+      new TextContainerProperty({
+        xPosition: 0,
+        yPosition: 0,
+        width: 576,
+        height: 288,
+        borderWidth: 0,
+        borderColor: 0,
+        paddingLength: 0,
+        containerID: 1,
+        containerName: 'ev',
+        content: ' ',
+        isEventCapture: 1,
+        zOrderIndex: 1,
+      }),
+      new TextContainerProperty({
+        xPosition: 10,
+        yPosition: 2,
+        width: BODY_WIDTH,
+        height: 28,
+        borderWidth: 0,
+        borderColor: 0,
+        paddingLength: 0,
+        containerID: 2,
+        containerName: 'hdr',
+        content: header,
+        textColor: 2,
+        isEventCapture: 0,
+        zOrderIndex: 2,
+      }),
+      new TextContainerProperty({
+        xPosition: 10,
+        yPosition: 36,
+        width: BODY_WIDTH,
+        height: 250,
+        borderWidth: 0,
+        borderColor: 0,
+        paddingLength: 0,
+        containerID: 3,
+        containerName: 'body',
+        content: body.slice(0, 950),
+        textColor: 4,
+        isEventCapture: 0,
+        zOrderIndex: 3,
+      }),
+    ]
 
-    const hdr = pxTruncate(
-      `${meta.label} · ${pad2(idx + 1)}/${pad2(items.length)} · ${cur.source}    轻点摘要 · 长按切源`,
-      556,
+    const rawRes = await withTimeout(
+      this.bridge.createStartUpPageContainer(
+        new CreateStartUpPageContainer({
+          containerTotalNum: 3,
+          textObject: containers,
+          menuObject: buildContextMenu(),
+        }),
+      ),
+      'createStartUpPageContainer',
     )
-    const c1 = fitToLines(cur.title, LIST_FOCUS_INNER_W, 2)
-    const c2 = next1 ? fitToLines(next1.title, LIST_SUB_INNER_W, 2) : '— 已到底部 —'
-    const c3 = next2 ? fitToLines(next2.title, LIST_SUB_INNER_W, 2) : ' '
-    return { hdr, c1, c2, c3 }
-  }
-
-  private getDetailSlotContents(): { hdr: string; title: string; body: string } {
-    const items = this.getFilteredItems()
-    const idx = Math.max(0, Math.min(items.length - 1, this.selectedIndex))
-    const item = items[idx]
-    if (!item) {
-      return { hdr: '深度阅读', title: '暂无内容', body: '双击返回列表' }
-    }
-    const pagePart =
-      this.detailPages.length > 1
-        ? `第${this.detailPageIndex + 1}/${this.detailPages.length}页 · 滑翻页`
-        : `轻点下篇 · 双击返回`
-    const hdr = pxTruncate(
-      `${item.source} · ${pad2(idx + 1)}/${pad2(items.length)}   ${pagePart}`,
-      556,
-    )
-    const title = fitToLines(item.title, DETAIL_TITLE_INNER_W, 2)
-    const body = (this.detailPages[this.detailPageIndex] ?? item.summary).slice(0, 1500) || ' '
-    return { hdr, title, body }
-  }
-
-  private async renderCurrentScreen(): Promise<void> {
-    if (this.screen === 'detail') {
-      await this.renderDetailScreen()
-    } else {
-      await this.renderListScreen()
+    if (StartUpPageCreateResult.normalize(rawRes) === StartUpPageCreateResult.success) {
+      this.started = true
+      this.lastTextUpdateAt = Date.now()
     }
   }
 
-  private async upgrade(containerID: number, containerName: string, content: string): Promise<void> {
+  private async upgradeCurrentView(): Promise<void> {
+    if (!this.started) {
+      await this.initStartupPage()
+      return
+    }
+    const { header, body } = this.buildCurrentStrings()
     await withTimeout(
       this.bridge.textContainerUpgrade(
         new TextContainerUpgrade({
-          containerID,
-          containerName,
-          content: content || ' ',
+          containerID: 2,
+          containerName: 'hdr',
+          content: header.slice(0, 400),
           contentOffset: 0,
           contentLength: 0,
         }),
       ),
-      `upgrade ${containerName}`,
+      'upgrade hdr',
     )
-  }
-
-  private async renderListScreen(): Promise<void> {
-    const { hdr, c1, c2, c3 } = this.getListSlotContents()
-
-    if (this.started && this.renderedScreen === 'list') {
-      await this.upgrade(2, 'lhdr', hdr)
-      await this.upgrade(3, 'lc1', c1)
-      await this.upgrade(4, 'lc2', c2)
-      await this.upgrade(5, 'lc3', c3)
-      this.lastTextUpdateAt = Date.now()
-      return
-    }
-
-    const containers: TextContainerProperty[] = [
-      new TextContainerProperty({
-        xPosition: 0,
-        yPosition: 0,
-        width: 576,
-        height: 288,
-        borderWidth: 0,
-        borderColor: 0,
-        paddingLength: 0,
-        containerID: 1,
-        containerName: 'ev',
-        content: ' ',
-        isEventCapture: 1,
-        zOrderIndex: 1,
-      }),
-      new TextContainerProperty({
-        xPosition: 8,
-        yPosition: 0,
-        width: 560,
-        height: 28,
-        borderWidth: 0,
-        borderColor: 0,
-        paddingLength: 0,
-        containerID: 2,
-        containerName: 'lhdr',
-        content: hdr,
-        textColor: 2,
-        isEventCapture: 0,
-        zOrderIndex: 2,
-      }),
-      new TextContainerProperty({
-        xPosition: 4,
-        yPosition: 32,
-        width: 568,
-        height: 80,
-        borderWidth: 2,
-        borderColor: 15,
-        borderRadius: 6,
-        paddingLength: 6,
-        containerID: 3,
-        containerName: 'lc1',
-        content: c1,
-        textColor: 4,
-        isEventCapture: 0,
-        zOrderIndex: 3,
-      }),
-      new TextContainerProperty({
-        xPosition: 4,
-        yPosition: 120,
-        width: 568,
-        height: 76,
-        borderWidth: 1,
-        borderColor: 5,
-        borderRadius: 6,
-        paddingLength: 6,
-        containerID: 4,
-        containerName: 'lc2',
-        content: c2,
-        textColor: 2,
-        isEventCapture: 0,
-        zOrderIndex: 4,
-      }),
-      new TextContainerProperty({
-        xPosition: 4,
-        yPosition: 204,
-        width: 568,
-        height: 76,
-        borderWidth: 1,
-        borderColor: 3,
-        borderRadius: 6,
-        paddingLength: 6,
-        containerID: 5,
-        containerName: 'lc3',
-        content: c3,
-        textColor: 2,
-        isEventCapture: 0,
-        zOrderIndex: 5,
-      }),
-    ]
-
-    await this.pushFullLayout(containers, 'list')
-  }
-
-  private async renderDetailScreen(): Promise<void> {
-    const { hdr, title, body } = this.getDetailSlotContents()
-
-    if (this.started && this.renderedScreen === 'detail') {
-      await this.upgrade(2, 'dhdr', hdr)
-      await this.upgrade(3, 'dtitle', title)
-      await this.upgrade(4, 'dbody', body)
-      this.lastTextUpdateAt = Date.now()
-      return
-    }
-
-    const containers: TextContainerProperty[] = [
-      new TextContainerProperty({
-        xPosition: 0,
-        yPosition: 0,
-        width: 576,
-        height: 288,
-        borderWidth: 0,
-        borderColor: 0,
-        paddingLength: 0,
-        containerID: 1,
-        containerName: 'ev',
-        content: ' ',
-        isEventCapture: 1,
-        zOrderIndex: 1,
-      }),
-      new TextContainerProperty({
-        xPosition: 8,
-        yPosition: 0,
-        width: 560,
-        height: 28,
-        borderWidth: 0,
-        borderColor: 0,
-        paddingLength: 0,
-        containerID: 2,
-        containerName: 'dhdr',
-        content: hdr,
-        textColor: 2,
-        isEventCapture: 0,
-        zOrderIndex: 2,
-      }),
-      new TextContainerProperty({
-        xPosition: 4,
-        yPosition: 32,
-        width: 568,
-        height: 74,
-        borderWidth: 1,
-        borderColor: 12,
-        borderRadius: 6,
-        paddingLength: 6,
-        containerID: 3,
-        containerName: 'dtitle',
-        content: title,
-        textColor: 4,
-        isEventCapture: 0,
-        zOrderIndex: 3,
-      }),
-      new TextContainerProperty({
-        xPosition: 4,
-        yPosition: 114,
-        width: 568,
-        height: 168,
-        borderWidth: 1,
-        borderColor: 5,
-        borderRadius: 6,
-        paddingLength: 8,
-        containerID: 4,
-        containerName: 'dbody',
-        content: body,
-        textColor: 4,
-        isEventCapture: 0,
-        zOrderIndex: 4,
-      }),
-    ]
-
-    await this.pushFullLayout(containers, 'detail')
-  }
-
-  private async pushFullLayout(
-    textObject: TextContainerProperty[],
-    targetScreen: ReaderScreen,
-  ): Promise<void> {
-    const payload = {
-      containerTotalNum: textObject.length,
-      textObject,
-      menuObject: buildContextMenu(),
-    }
-
-    if (!this.started) {
-      const rawRes = await withTimeout(
-        this.bridge.createStartUpPageContainer(new CreateStartUpPageContainer(payload)),
-        'createStartUpPageContainer',
-      )
-      if (StartUpPageCreateResult.normalize(rawRes) === StartUpPageCreateResult.success) {
-        this.started = true
-        this.renderedScreen = targetScreen
-        this.lastTextUpdateAt = Date.now()
-      }
-      return
-    }
-
-    const ok = await withTimeout(
-      this.bridge.rebuildPageContainer(new RebuildPageContainer(payload)),
-      `rebuild ${targetScreen}`,
+    await withTimeout(
+      this.bridge.textContainerUpgrade(
+        new TextContainerUpgrade({
+          containerID: 3,
+          containerName: 'body',
+          content: body.slice(0, 1900),
+          contentOffset: 0,
+          contentLength: 0,
+        }),
+      ),
+      'upgrade body',
     )
-    if (ok) {
-      this.renderedScreen = targetScreen
-      this.lastTextUpdateAt = Date.now()
-    }
+    this.lastTextUpdateAt = Date.now()
   }
 }
