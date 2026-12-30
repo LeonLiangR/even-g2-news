@@ -661,14 +661,16 @@ def fetch_gcores(limit: int = 6) -> list[dict[str, Any]]:
 # AI Editorial Rewriting (Free Multi-Provider + Live Incremental Cache)
 # =============================================================================
 
-def detect_ai_provider() -> dict[str, Any] | None:
-    """Detect configured free AI provider from GitHub Actions Secrets / env vars."""
+def detect_ai_providers() -> list[dict[str, Any]]:
+    """Build an ordered AI provider fallback chain from GitHub Actions Secrets / env vars.
+    Always tries free providers (Gemini, Zhipu) first, then falls back to DeepSeek / others."""
     custom_model = os.environ.get("AI_MODEL", "").strip()
     custom_base = os.environ.get("AI_BASE_URL", "").strip()
     generic_key = os.environ.get("AI_API_KEY", "").strip()
 
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     zhipu_key = os.environ.get("ZHIPU_API_KEY", "").strip()
+    deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
 
@@ -685,79 +687,91 @@ def detect_ai_provider() -> dict[str, Any] | None:
     ):
         zhipu_key = generic_key
 
+    chain: list[dict[str, Any]] = []
+
     if gemini_key:
-        models = [custom_model] if custom_model else [
-            "gemini-flash-latest",
-            "gemini-flash-lite-latest",
-            "gemini-3.5-flash-lite",
-        ]
-        return {
+        chain.append({
             "kind": "gemini",
             "name": "gemini",
             "key": gemini_key,
-            "models": models,
+            "models": [
+                "gemini-flash-latest",
+                "gemini-flash-lite-latest",
+                "gemini-3.5-flash-lite",
+            ],
             "batch_size": 9,
             "delay_sec": 3.0,
-        }
+        })
 
     if zhipu_key:
-        models = [custom_model] if custom_model else [
-            "glm-4.7-flash",
-            "glm-4.5-flash",
-            "glm-4-flash",
-        ]
-        return {
+        chain.append({
             "kind": "openai",
             "name": "zhipu",
             "key": zhipu_key,
             "endpoint": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-            "models": models,
-            "batch_size": 4,
+            "models": [
+                "glm-4.7-flash",
+                "glm-4.5-flash",
+                "glm-4-flash",
+            ],
+            "batch_size": 6,
             "delay_sec": 1.6,
-        }
+        })
+
+    if deepseek_key:
+        chain.append({
+            "kind": "openai",
+            "name": "deepseek",
+            "key": deepseek_key,
+            "endpoint": "https://api.deepseek.com/chat/completions",
+            "models": ["deepseek-chat"],
+            "batch_size": 9,
+            "delay_sec": 1.0,
+        })
 
     if openrouter_key:
-        models = [custom_model] if custom_model else ["openrouter/free"]
-        return {
+        chain.append({
             "kind": "openai",
             "name": "openrouter",
             "key": openrouter_key,
             "endpoint": "https://openrouter.ai/api/v1/chat/completions",
-            "models": models,
-            "batch_size": 5,
+            "models": ["openrouter/free"],
+            "batch_size": 6,
             "delay_sec": 2.5,
-        }
+        })
 
     if groq_key:
-        models = [custom_model] if custom_model else [
-            "llama-3.3-70b-versatile",
-            "qwen/qwen3-32b",
-        ]
-        return {
+        chain.append({
             "kind": "openai",
             "name": "groq",
             "key": groq_key,
             "endpoint": "https://api.groq.com/openai/v1/chat/completions",
-            "models": models,
-            "batch_size": 4,
+            "models": [
+                "llama-3.3-70b-versatile",
+                "qwen/qwen3-32b",
+            ],
+            "batch_size": 6,
             "delay_sec": 2.5,
-        }
+        })
 
     if generic_key and custom_base:
         ep = custom_base.rstrip("/")
         if not ep.endswith("/chat/completions"):
             ep = f"{ep}/chat/completions"
-        return {
+        chain.append({
             "kind": "openai",
             "name": "custom",
             "key": generic_key,
             "endpoint": ep,
             "models": [custom_model or "gpt-4o-mini"],
-            "batch_size": 4,
+            "batch_size": 6,
             "delay_sec": 1.5,
-        }
+        })
 
-    return None
+    if custom_model and len(chain) == 1 and chain[0]["name"] != "custom":
+        chain[0]["models"] = [custom_model]
+
+    return chain
 
 
 def load_ai_cache(root: Path) -> dict[str, dict[str, str]]:
@@ -981,7 +995,7 @@ def call_openai_compat_batch(
             body: dict[str, Any] = {
                 "model": model_name,
                 "temperature": 0.2,
-                "max_tokens": 2200,
+                "max_tokens": 4096,
                 "messages": [
                     {"role": "system", "content": AI_SYSTEM_PROMPT},
                     {"role": "user", "content": user_msg},
@@ -1002,6 +1016,9 @@ def call_openai_compat_batch(
                 out = parse_ai_json_items(content)
                 if out:
                     return out, model_name, False
+                if attempt == 0:
+                    time.sleep(2)
+                    continue
                 errs.append(f"{model_name}: parsed 0 items ({content[:120]})")
                 break
             except urllib.error.HTTPError as e:
@@ -1013,15 +1030,18 @@ def call_openai_compat_batch(
                 if e.code == 400 and use_json_mode and attempt == 0 and "response_format" in err_body.lower():
                     use_json_mode = False
                     continue
-                if e.code == 429 and attempt == 0:
-                    time.sleep(6)
+                if e.code in (429, 500, 502, 503, 504) and attempt == 0:
+                    time.sleep(4)
                     continue
                 errs.append(f"{model_name} HTTP {e.code}: {err_body}")
-                if e.code in (401, 403):
-                    print(f"[AI/{provider['name']}] auth error: {' | '.join(errs)}", file=sys.stderr)
+                if e.code in (401, 402, 403):
+                    print(f"[AI/{provider['name']}] auth/balance error: {' | '.join(errs)}", file=sys.stderr)
                     return {}, None, True
                 break
             except Exception as e:
+                if attempt == 0:
+                    time.sleep(2)
+                    continue
                 errs.append(f"{model_name}: {type(e).__name__}: {e}")
                 break
 
@@ -1030,7 +1050,7 @@ def call_openai_compat_batch(
 
 
 def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, Any]:
-    provider = detect_ai_provider()
+    providers = detect_ai_providers()
     cache = load_ai_cache(root)
     reused = 0
     pending: list[dict[str, Any]] = []
@@ -1048,20 +1068,47 @@ def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, A
             pending.append(it)
 
     generated = 0
-    used_model: str | None = None
+    used_models: list[str] = []
+    preferred_models: dict[str, str | None] = {}
     ai_deadline = time.monotonic() + 150.0
-    if provider and pending:
-        batch_size = int(provider.get("batch_size", 4))
-        delay_sec = float(provider.get("delay_sec", 2.0))
+
+    if providers and pending:
+        active_idx = 0
+        batch_size = int(providers[0].get("batch_size", 8))
         for start in range(0, len(pending), batch_size):
-            if time.monotonic() >= ai_deadline:
-                print("[AI] wall-clock budget reached, keeping remaining items as fallback", file=sys.stderr)
+            if time.monotonic() >= ai_deadline or active_idx >= len(providers):
+                if time.monotonic() >= ai_deadline:
+                    print("[AI] wall-clock budget reached, keeping remaining items as fallback", file=sys.stderr)
                 break
             batch = pending[start : start + batch_size]
-            if provider["kind"] == "gemini":
-                ai_map, used_model, fatal = call_gemini_batch(provider, batch, used_model)
-            else:
-                ai_map, used_model, fatal = call_openai_compat_batch(provider, batch, used_model)
+            ai_map: dict[str, dict[str, str]] = {}
+            used_delay = 1.5
+
+            for idx in range(active_idx, len(providers)):
+                prov = providers[idx]
+                pname = prov["name"]
+                pref = preferred_models.get(pname)
+                if prov["kind"] == "gemini":
+                    ai_map, chosen_model, fatal = call_gemini_batch(prov, batch, pref)
+                else:
+                    ai_map, chosen_model, fatal = call_openai_compat_batch(prov, batch, pref)
+
+                if ai_map:
+                    preferred_models[pname] = chosen_model
+                    label = f"{pname}/{chosen_model}" if chosen_model else pname
+                    if label not in used_models:
+                        used_models.append(label)
+                    used_delay = float(prov.get("delay_sec", 2.0))
+                    # If primary failed and backup succeeded, stick with working backup for rest of this run
+                    if idx > active_idx:
+                        print(f"[AI] failed over to backup provider: {label}", file=sys.stderr)
+                        active_idx = idx
+                    break
+
+                if fatal:
+                    # Drop broken/unfunded provider for remainder of this run
+                    if idx == active_idx:
+                        active_idx = idx + 1
 
             for it in batch:
                 rewritten = ai_map.get(it["id"])
@@ -1072,15 +1119,14 @@ def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, A
                     it["summary"] = rewritten["summary"]
                     it["aiSummarized"] = True
                     generated += 1
-            if fatal:
-                break
-            if start + batch_size < len(pending):
-                time.sleep(delay_sec)
+
+            if start + batch_size < len(pending) and active_idx < len(providers):
+                time.sleep(used_delay)
 
     return {
-        "enabled": provider is not None,
-        "provider": provider["name"] if provider else None,
-        "model": used_model,
+        "enabled": bool(providers),
+        "providers": [p["name"] for p in providers],
+        "used": used_models,
         "reused": reused,
         "generated": generated,
         "fallback": len(items) - reused - generated,
