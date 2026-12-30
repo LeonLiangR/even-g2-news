@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Even G2 Curated Chinese Deep-News Fetcher + Free GitHub Models AI Editor
+Even G2 Curated Chinese Deep-News Fetcher + Free AI Editorial Rewriter
 
 7 high-signal Chinese editorial outlets:
   - 36氪 (36kr)
@@ -11,14 +11,21 @@ Even G2 Curated Chinese Deep-News Fetcher + Free GitHub Models AI Editor
   - 极客公园 (geekpark)
   - 机核 (gcores)
 
-When GITHUB_TOKEN (with `models: read` in GitHub Actions) is present:
-  - Reuses cached AI results from the live `news.json` so already-processed articles cost 0 calls
-  - Batches new articles (4 per request) to GitHub Models (`openai/gpt-4o-mini` / `openai/gpt-4.1-mini`)
+Supports zero-cost AI rewriting (both titles & full-article summaries) via any of:
+  - GEMINI_API_KEY     (Google AI Studio free tier — gemini-flash-latest, no credit card)
+  - ZHIPU_API_KEY      (智谱 BigModel 永久免费 glm-4.7-flash / glm-4-flash, no credit card)
+  - OPENROUTER_API_KEY (OpenRouter :free models)
+  - GROQ_API_KEY       (Groq free tier)
+  - AI_API_KEY         (auto-detects Gemini/Zhipu/OpenRouter/Groq, or custom AI_BASE_URL + AI_MODEL)
+
+Features:
+  - Reuses cached AI results from live `news.json` so already-processed articles cost 0 API calls
+  - Batches new articles into minimal requests with rate-limit backoff
   - Rewrites each article into:
-      1. `title`: crisp, clickbait-free Chinese headline (16-26 chars) ideal for G2 Card & List
+      1. `title`: crisp, clickbait-free Chinese headline (15-25 chars) ideal for G2 Card & List
       2. `oneLiner`: punchy single-line core takeaway (20-26 chars) for G2 Expanded view
-      3. `summary`: concise full-article executive summary (110-145 chars) fitting 1 G2 detail screen
-  - Gracefully falls back to clean sentence-clipped editorial prose if AI is unavailable or rate-limited.
+      3. `summary`: concise full-article executive summary (105-145 chars) fitting 1 G2 detail screen
+  - Gracefully falls back to full-body sentence-clipped editorial prose if no AI key is configured.
 """
 
 from __future__ import annotations
@@ -49,10 +56,7 @@ USER_AGENT = (
 CARD_INNER_PX = 324      # 352px card minus margins
 EXPANDED_INNER_PX = 548  # 576px expanded minus margins
 MAX_WIDGET_LIVE_BYTES = 500
-MAX_RAW_BODY_FOR_AI = 1100  # Keeps 4-article batch comfortably under GitHub Models 8k-token cap
-
-GITHUB_MODELS_ENDPOINT = "https://models.github.ai/inference/chat/completions"
-GITHUB_MODELS_CANDIDATES = ["openai/gpt-4o-mini", "openai/gpt-4.1-mini"]
+MAX_RAW_BODY_FOR_AI = 1500  # Rich article body excerpt for full-article AI synthesis
 
 
 def http_get(url: str, headers: dict[str, str] | None = None, timeout: int = 10) -> str:
@@ -635,8 +639,109 @@ def fetch_gcores(limit: int = 6) -> list[dict[str, Any]]:
 
 
 # =============================================================================
-# AI Editorial Rewriting (GitHub Models Free Tier + Live Incremental Cache)
+# AI Editorial Rewriting (Free Multi-Provider + Live Incremental Cache)
 # =============================================================================
+
+def detect_ai_provider() -> dict[str, Any] | None:
+    """Detect configured free AI provider from GitHub Actions Secrets / env vars."""
+    custom_model = os.environ.get("AI_MODEL", "").strip()
+    custom_base = os.environ.get("AI_BASE_URL", "").strip()
+    generic_key = os.environ.get("AI_API_KEY", "").strip()
+
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    zhipu_key = os.environ.get("ZHIPU_API_KEY", "").strip()
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+
+    if not gemini_key and generic_key.startswith("AIza"):
+        gemini_key = generic_key
+    elif not openrouter_key and generic_key.startswith("sk-or-"):
+        openrouter_key = generic_key
+    elif not groq_key and generic_key.startswith("gsk_"):
+        groq_key = generic_key
+    elif (
+        not zhipu_key
+        and not custom_base
+        and re.match(r"^[A-Za-z0-9]{16,}\.[A-Za-z0-9_-]{8,}$", generic_key)
+    ):
+        zhipu_key = generic_key
+
+    if gemini_key:
+        models = [custom_model] if custom_model else [
+            "gemini-flash-latest",
+            "gemini-flash-lite-latest",
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-2.5-flash",
+        ]
+        return {
+            "kind": "gemini",
+            "name": "gemini",
+            "key": gemini_key,
+            "models": models,
+            "batch_size": 6,
+            "delay_sec": 2.5,
+        }
+
+    if zhipu_key:
+        models = [custom_model] if custom_model else [
+            "glm-4.7-flash",
+            "glm-4.5-flash",
+            "glm-4-flash",
+        ]
+        return {
+            "kind": "openai",
+            "name": "zhipu",
+            "key": zhipu_key,
+            "endpoint": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            "models": models,
+            "batch_size": 4,
+            "delay_sec": 1.6,
+        }
+
+    if openrouter_key:
+        models = [custom_model] if custom_model else ["openrouter/free"]
+        return {
+            "kind": "openai",
+            "name": "openrouter",
+            "key": openrouter_key,
+            "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+            "models": models,
+            "batch_size": 5,
+            "delay_sec": 2.5,
+        }
+
+    if groq_key:
+        models = [custom_model] if custom_model else [
+            "llama-3.3-70b-versatile",
+            "qwen/qwen3-32b",
+        ]
+        return {
+            "kind": "openai",
+            "name": "groq",
+            "key": groq_key,
+            "endpoint": "https://api.groq.com/openai/v1/chat/completions",
+            "models": models,
+            "batch_size": 4,
+            "delay_sec": 2.5,
+        }
+
+    if generic_key and custom_base:
+        ep = custom_base.rstrip("/")
+        if not ep.endswith("/chat/completions"):
+            ep = f"{ep}/chat/completions"
+        return {
+            "kind": "openai",
+            "name": "custom",
+            "key": generic_key,
+            "endpoint": ep,
+            "models": [custom_model or "gpt-4o-mini"],
+            "batch_size": 4,
+            "delay_sec": 1.5,
+        }
+
+    return None
+
 
 def load_ai_cache(root: Path) -> dict[str, dict[str, str]]:
     """Load previously AI-summarized articles from live Pages URL or local news.json."""
@@ -668,14 +773,14 @@ def load_ai_cache(root: Path) -> dict[str, dict[str, str]]:
 
 
 AI_SYSTEM_PROMPT = """你是一位服务于智能眼镜（Even G2 单色微显屏）的资深中文深度新闻主编。
-请阅读每篇输入文章的原标题和正文节选，严格用简体中文输出高质量改写结果，返回合法 JSON 对象：
+请阅读每篇输入文章的原标题和正文节选，严格用简体中文输出高质量改写结果，只返回合法 JSON 对象：
 {"items": [{"id": "原样返回id", "title": "...", "oneLiner": "...", "summary": "..."}]}
 
 写作要求（必须严格遵守）：
 1. title（重写标题，15–25个汉字）：
    - 彻底去除标题党、播客期号（如 Vol.151）、栏目名（如 App+1 |、言短意长丨）和空洞悬念；
    - 用平实凝练的新闻语言直击核心主体和事件，让读者扫一眼就能看懂文章讲什么；
-   - 不要加任何来源前缀（不要写[36氪]等），结尾不要加句号。
+   - 不要加任何来源前缀（不要写[36氪]或【虎嗅】等），结尾不要加句号。
 2. oneLiner（一句话核心看点，20–26个汉字）：
    - 用一句话点破文章最重要的结论、数据或核心判断，供眼镜看板展开页单行展示；
    - 不要重复标题字面内容。
@@ -685,11 +790,43 @@ AI_SYSTEM_PROMPT = """你是一位服务于智能眼镜（Even G2 单色微显�
    - 不使用任何 Emoji，只基于原文事实，严禁编造原文没有的数据。"""
 
 
-def call_github_models_batch(
-    token: str, batch: list[dict[str, Any]]
-) -> tuple[dict[str, dict[str, str]], bool]:
-    """Summarize & rewrite a batch of up to 4 articles in 1 GitHub Models call.
-    Returns (result_map, fatal_stop)."""
+def parse_ai_json_items(content: str) -> dict[str, dict[str, str]]:
+    """Robustly parse JSON items returned by any LLM provider."""
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
+    if not cleaned:
+        return {}
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        s_idx = cleaned.find("{")
+        e_idx = cleaned.rfind("}")
+        if s_idx != -1 and e_idx > s_idx:
+            parsed = json.loads(cleaned[s_idx : e_idx + 1])
+        else:
+            raise
+
+    entries = parsed if isinstance(parsed, list) else parsed.get("items", [])
+    out: dict[str, dict[str, str]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        eid = str(entry.get("id") or "").strip()
+        t = clean_text(str(entry.get("title") or "")).rstrip("。.!?！？ ")
+        t = re.sub(r"^(?:【[^】]{1,10}】|\[[^\]]{1,10}\])\s*", "", t).strip()
+        ol = clean_text(str(entry.get("oneLiner") or ""))
+        sm = clean_text(str(entry.get("summary") or ""))
+        if len(sm) > 185:
+            sm = smart_sentence_clip(sm, 100, 170)
+        if eid and len(t) >= 6 and len(sm) >= 35:
+            out[eid] = {
+                "title": t,
+                "oneLiner": ol if len(ol) >= 10 else truncate_px(sm, EXPANDED_INNER_PX - 22),
+                "summary": sm,
+            }
+    return out
+
+
+def build_batch_user_msg(batch: list[dict[str, Any]]) -> str:
     user_payload = [
         {
             "id": it["id"],
@@ -699,78 +836,144 @@ def call_github_models_batch(
         }
         for it in batch
     ]
-    user_msg = "请改写并提炼以下文章，只返回 JSON 对象：\n" + json.dumps(user_payload, ensure_ascii=False)
+    return "请改写并提炼以下文章，只返回 JSON 对象：\n" + json.dumps(user_payload, ensure_ascii=False)
 
+
+def call_gemini_batch(
+    provider: dict[str, Any], batch: list[dict[str, Any]], preferred_model: str | None
+) -> tuple[dict[str, dict[str, str]], str | None, bool]:
+    user_msg = build_batch_user_msg(batch)
+    models = [preferred_model] + [m for m in provider["models"] if m != preferred_model] if preferred_model else provider["models"]
     headers = {
         "User-Agent": "even-g2-news/1.0",
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
         "Content-Type": "application/json",
+        "x-goog-api-key": provider["key"],
     }
+    body = {
+        "systemInstruction": {"parts": [{"text": AI_SYSTEM_PROMPT}]},
+        "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "maxOutputTokens": 4096,
+            "responseMimeType": "application/json",
+        },
+    }
+    data_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
 
     errs: list[str] = []
-    for model_name in GITHUB_MODELS_CANDIDATES:
-        body = {
-            "model": model_name,
-            "temperature": 0.2,
-            "max_tokens": 1600,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": AI_SYSTEM_PROMPT},
-                {"role": "user", "content": user_msg},
-            ],
-        }
-        try:
-            data_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
-            req = urllib.request.Request(GITHUB_MODELS_ENDPOINT, data=data_bytes, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=35) as resp:
-                status = resp.status
-                raw = resp.read().decode("utf-8", errors="ignore")
-            if not raw.strip():
-                errs.append(f"{model_name}: empty body (HTTP {status})")
-                continue
-            parsed_resp = json.loads(raw)
-            content = (parsed_resp.get("choices") or [{}])[0].get("message", {}).get("content", "")
-            # Strip optional ```json fences
-            content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
-            parsed = json.loads(content)
-            out: dict[str, dict[str, str]] = {}
-            for entry in parsed.get("items", []):
-                eid = str(entry.get("id") or "")
-                t = clean_text(entry.get("title") or "").rstrip("。.")
-                ol = clean_text(entry.get("oneLiner") or "")
-                sm = clean_text(entry.get("summary") or "")
-                if eid and len(t) >= 8 and len(sm) >= 40:
-                    out[eid] = {
-                        "title": t,
-                        "oneLiner": ol if len(ol) >= 10 else truncate_px(sm, EXPANDED_INNER_PX - 22),
-                        "summary": sm[:180],
-                    }
-            if out:
-                return out, False
-            errs.append(f"{model_name}: parsed 0 items from {content[:120]}")
-        except urllib.error.HTTPError as e:
-            err_body = ""
+    for model_name in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+        for attempt in range(2):
             try:
-                err_body = e.read().decode("utf-8", errors="ignore")[:220]
-            except Exception:
-                pass
-            errs.append(f"{model_name} HTTP {e.code}: {err_body}")
-            if e.code in (401, 403):
-                print(f"[AI] auth/permission error: {' | '.join(errs)}", file=sys.stderr)
-                return {}, True
-            if e.code == 429:
-                time.sleep(3)
-        except Exception as e:
-            errs.append(f"{model_name}: {type(e).__name__}: {e}")
+                req = urllib.request.Request(url, data=data_bytes, headers=headers, method="POST")
+                with urllib.request.urlopen(req, timeout=45) as resp:
+                    raw = resp.read().decode("utf-8", errors="ignore")
+                parsed_resp = json.loads(raw)
+                parts = (
+                    (parsed_resp.get("candidates") or [{}])[0]
+                    .get("content", {})
+                    .get("parts", [])
+                )
+                text_parts = [p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought")]
+                content = "\n".join(text_parts).strip()
+                out = parse_ai_json_items(content)
+                if out:
+                    return out, model_name, False
+                errs.append(f"{model_name}: parsed 0 items ({content[:120]})")
+                break
+            except urllib.error.HTTPError as e:
+                err_body = ""
+                try:
+                    err_body = e.read().decode("utf-8", errors="ignore")[:220]
+                except Exception:
+                    pass
+                if e.code == 429 and attempt == 0:
+                    time.sleep(8)
+                    continue
+                errs.append(f"{model_name} HTTP {e.code}: {err_body}")
+                if e.code in (401, 403):
+                    print(f"[AI/gemini] auth error: {' | '.join(errs)}", file=sys.stderr)
+                    return {}, None, True
+                break
+            except Exception as e:
+                errs.append(f"{model_name}: {type(e).__name__}: {e}")
+                break
 
-    print(f"[AI] batch skipped ({' | '.join(errs)})", file=sys.stderr)
-    return {}, False
+    print(f"[AI/gemini] batch skipped ({' | '.join(errs)})", file=sys.stderr)
+    return {}, preferred_model, False
+
+
+def call_openai_compat_batch(
+    provider: dict[str, Any], batch: list[dict[str, Any]], preferred_model: str | None
+) -> tuple[dict[str, dict[str, str]], str | None, bool]:
+    user_msg = build_batch_user_msg(batch)
+    models = [preferred_model] + [m for m in provider["models"] if m != preferred_model] if preferred_model else provider["models"]
+    headers = {
+        "User-Agent": "even-g2-news/1.0",
+        "Authorization": f"Bearer {provider['key']}",
+        "Content-Type": "application/json",
+    }
+    if provider["name"] == "openrouter":
+        headers["HTTP-Referer"] = "https://leonliangr.github.io/even-g2-news/"
+        headers["X-Title"] = "Even G2 News"
+
+    errs: list[str] = []
+    for model_name in models:
+        use_json_mode = True
+        for attempt in range(2):
+            body: dict[str, Any] = {
+                "model": model_name,
+                "temperature": 0.2,
+                "max_tokens": 2200,
+                "messages": [
+                    {"role": "system", "content": AI_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_msg},
+                ],
+            }
+            if use_json_mode:
+                body["response_format"] = {"type": "json_object"}
+            if provider["name"] == "zhipu" and model_name.startswith(("glm-4.7", "glm-4.5")):
+                body["thinking"] = {"type": "disabled"}
+
+            try:
+                data_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
+                req = urllib.request.Request(provider["endpoint"], data=data_bytes, headers=headers, method="POST")
+                with urllib.request.urlopen(req, timeout=45) as resp:
+                    raw = resp.read().decode("utf-8", errors="ignore")
+                parsed_resp = json.loads(raw)
+                content = (parsed_resp.get("choices") or [{}])[0].get("message", {}).get("content", "") or ""
+                out = parse_ai_json_items(content)
+                if out:
+                    return out, model_name, False
+                errs.append(f"{model_name}: parsed 0 items ({content[:120]})")
+                break
+            except urllib.error.HTTPError as e:
+                err_body = ""
+                try:
+                    err_body = e.read().decode("utf-8", errors="ignore")[:220]
+                except Exception:
+                    pass
+                if e.code == 400 and use_json_mode and attempt == 0 and "response_format" in err_body.lower():
+                    use_json_mode = False
+                    continue
+                if e.code == 429 and attempt == 0:
+                    time.sleep(6)
+                    continue
+                errs.append(f"{model_name} HTTP {e.code}: {err_body}")
+                if e.code in (401, 403):
+                    print(f"[AI/{provider['name']}] auth error: {' | '.join(errs)}", file=sys.stderr)
+                    return {}, None, True
+                break
+            except Exception as e:
+                errs.append(f"{model_name}: {type(e).__name__}: {e}")
+                break
+
+    print(f"[AI/{provider['name']}] batch skipped ({' | '.join(errs)})", file=sys.stderr)
+    return {}, preferred_model, False
 
 
 def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, Any]:
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    provider = detect_ai_provider()
     cache = load_ai_cache(root)
     reused = 0
     pending: list[dict[str, Any]] = []
@@ -787,11 +990,17 @@ def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, A
             pending.append(it)
 
     generated = 0
-    if token and pending:
-        batch_size = 4
+    used_model: str | None = None
+    if provider and pending:
+        batch_size = int(provider.get("batch_size", 4))
+        delay_sec = float(provider.get("delay_sec", 2.0))
         for start in range(0, len(pending), batch_size):
             batch = pending[start : start + batch_size]
-            ai_map, fatal = call_github_models_batch(token, batch)
+            if provider["kind"] == "gemini":
+                ai_map, used_model, fatal = call_gemini_batch(provider, batch, used_model)
+            else:
+                ai_map, used_model, fatal = call_openai_compat_batch(provider, batch, used_model)
+
             for it in batch:
                 rewritten = ai_map.get(it["id"])
                 if rewritten:
@@ -803,10 +1012,12 @@ def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, A
             if fatal:
                 break
             if start + batch_size < len(pending):
-                time.sleep(1.2)
+                time.sleep(delay_sec)
 
     return {
-        "enabled": bool(token),
+        "enabled": provider is not None,
+        "provider": provider["name"] if provider else None,
+        "model": used_model,
         "reused": reused,
         "generated": generated,
         "fallback": len(items) - reused - generated,
