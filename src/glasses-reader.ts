@@ -294,7 +294,7 @@ export class G2NewsReader {
         this.bridge.createStartUpPageContainer(new CreateStartUpPageContainer(payload)),
         'createStartUpPageContainer',
       )
-      if (res === StartUpPageCreateResult.success || res === 0) {
+      if (res === StartUpPageCreateResult.success) {
         this.started = true
       }
     } else {
