@@ -58,11 +58,7 @@ export class PhoneUI {
     const cardPreviewHtml = w
       ? `
         <div class="g2-screen g2-card">
-          <div class="g2-line g2-dim">${escapeHtml(w.cardHeader)}</div>
-          <div class="g2-block">${escapeHtml(w.cardTech).replace(/\n/g, '<br/>')}</div>
-          <div class="g2-block">${escapeHtml(w.cardFinance).replace(/\n/g, '<br/>')}</div>
-          <div class="g2-block">${escapeHtml(w.cardSports).replace(/\n/g, '<br/>')}</div>
-          <div class="g2-block">${escapeHtml(w.cardExtra).replace(/\n/g, '<br/>')}</div>
+          <div class="g2-pre">${escapeHtml(w.cardBody)}</div>
         </div>
       `
       : '<div class="g2-screen g2-card"><div class="g2-dim">等待数据...</div></div>'
@@ -70,10 +66,9 @@ export class PhoneUI {
     const expandedPreviewHtml = w
       ? `
         <div class="g2-screen g2-expanded">
-          <div class="g2-line g2-dim">${escapeHtml(w.expHeader)}</div>
-          <div class="g2-exp-block">${escapeHtml(w.expTech).replace(/\n/g, '<br/>')}</div>
-          <div class="g2-exp-block">${escapeHtml(w.expFinance).replace(/\n/g, '<br/>')}</div>
-          <div class="g2-exp-block">${escapeHtml(w.expSports).replace(/\n/g, '<br/>')}</div>
+          <div class="g2-exp-block">${escapeHtml(w.exp1).replace(/\n/g, '<br/>')}</div>
+          <div class="g2-exp-block">${escapeHtml(w.exp2).replace(/\n/g, '<br/>')}</div>
+          <div class="g2-exp-block">${escapeHtml(w.exp3).replace(/\n/g, '<br/>')}</div>
         </div>
       `
       : '<div class="g2-screen g2-expanded"><div class="g2-dim">等待数据...</div></div>'
@@ -115,7 +110,7 @@ export class PhoneUI {
             <h1>热点快讯 · Even G2</h1>
             <p class="subtitle">
               ${this.glassesConnected ? '● G2 眼镜已连接' : '○ 浏览器预览模式'}
-              · ${this.payload ? `更新于 ${escapeHtml(this.payload.updatedAt)}` : escapeHtml(this.statusMsg)}
+              · ${this.payload ? `数据 ${escapeHtml(this.payload.updatedTime)}` : ''}${this.statusMsg ? ` · ${escapeHtml(this.statusMsg)}` : ''}
             </p>
           </div>
           <button id="btn-refresh" class="btn-primary" ${this.loading ? 'disabled' : ''}>

@@ -2,12 +2,11 @@ import './styles.css'
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { STORAGE_KEY_CATEGORY, STORAGE_KEY_FEED_URL } from './config'
 import { G2NewsReader } from './glasses-reader'
-import { fetchNewsFeed } from './news-service'
+import { fetchNewsFeed, getBundledFallbackFeed } from './news-service'
 import { PhoneUI } from './phone-ui'
 import type { CategoryKey } from './types'
 
 async function tryConnectEvenBridge(timeoutMs = 1500): Promise<EvenAppBridge | null> {
-  // Detect Even App WebView host before waiting indefinitely
   const w = window as unknown as Record<string, unknown>
   const hasHost = Boolean(w.flutter_inappwebview || w.EvenAppBridge)
   if (!hasHost) return null
@@ -24,7 +23,10 @@ async function tryConnectEvenBridge(timeoutMs = 1500): Promise<EvenAppBridge | n
 async function readStored(bridge: EvenAppBridge | null, key: string): Promise<string> {
   if (bridge) {
     try {
-      const val = await bridge.getLocalStorage(key)
+      const val = await Promise.race([
+        bridge.getLocalStorage(key),
+        new Promise<string>((resolve) => setTimeout(() => resolve(''), 1200)),
+      ])
       if (val) return val
     } catch {
       // Fallback to browser localStorage
@@ -45,7 +47,10 @@ async function writeStored(bridge: EvenAppBridge | null, key: string, value: str
   }
   if (bridge) {
     try {
-      await bridge.setLocalStorage(key, value)
+      await Promise.race([
+        bridge.setLocalStorage(key, value),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500)),
+      ])
     } catch {
       // Ignore bridge storage error
     }
@@ -65,19 +70,22 @@ async function bootstrap(): Promise<void> {
       : 'all'
   let currentFeedUrl = savedUrl
 
+  // Show bundled snapshot immediately so glasses never hang on a loading screen
+  const initialPayload = getBundledFallbackFeed()
   let reader: G2NewsReader | null = null
 
   const refresh = async (): Promise<void> => {
     ui.setState({ loading: true, statusMsg: '正在拉取最新热点...' })
-    try {
-      const { payload } = await fetchNewsFeed(currentFeedUrl)
-      ui.setState({ payload, loading: false, statusMsg: '' })
-      reader?.updateFeed(payload)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '网络异常'
-      ui.setState({ loading: false, statusMsg: `加载失败：${msg}` })
-      reader?.showError(msg)
-    }
+    const result = await fetchNewsFeed(currentFeedUrl)
+    const status = result.isFallback
+      ? `离线缓存 (${result.errorDetail ?? '网络异常'})`
+      : `在线已同步`
+    ui.setState({
+      payload: result.payload,
+      loading: false,
+      statusMsg: status,
+    })
+    reader?.updateFeed(result.payload)
   }
 
   const ui = new PhoneUI(root, {
@@ -97,16 +105,19 @@ async function bootstrap(): Promise<void> {
   })
 
   ui.setState({
+    payload: initialPayload,
     category: currentCategory,
     feedUrl: currentFeedUrl,
     glassesConnected: Boolean(bridge),
     loading: true,
+    statusMsg: '正在同步最新热点...',
   })
 
   if (bridge) {
     reader = new G2NewsReader({
       bridge,
       initialCategory: currentCategory,
+      initialPayload,
       onRequestRefresh: refresh,
       onCategoryChanged: (cat) => {
         currentCategory = cat

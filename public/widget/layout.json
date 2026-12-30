@@ -1,90 +1,45 @@
 {
   "card": {
-    "containerTotalNum": 5,
+    "containerTotalNum": 1,
     "textObject": [
       {
         "containerID": 1,
-        "containerName": "card_header",
+        "containerName": "card_body",
         "xPosition": 12,
-        "yPosition": 4,
+        "yPosition": 8,
         "width": 328,
-        "height": 28,
-        "content": ""
-      },
-      {
-        "containerID": 2,
-        "containerName": "card_tech",
-        "xPosition": 12,
-        "yPosition": 40,
-        "width": 328,
-        "height": 56,
-        "content": ""
-      },
-      {
-        "containerID": 3,
-        "containerName": "card_finance",
-        "xPosition": 12,
-        "yPosition": 104,
-        "width": 328,
-        "height": 56,
-        "content": ""
-      },
-      {
-        "containerID": 4,
-        "containerName": "card_sports",
-        "xPosition": 12,
-        "yPosition": 168,
-        "width": 328,
-        "height": 56,
-        "content": ""
-      },
-      {
-        "containerID": 5,
-        "containerName": "card_extra",
-        "xPosition": 12,
-        "yPosition": 232,
-        "width": 328,
-        "height": 56,
+        "height": 280,
         "content": ""
       }
     ],
     "imageObject": []
   },
   "expanded": {
-    "containerTotalNum": 4,
+    "containerTotalNum": 3,
     "textObject": [
       {
         "containerID": 1,
-        "containerName": "exp_header",
+        "containerName": "exp_1",
         "xPosition": 12,
-        "yPosition": 4,
+        "yPosition": 2,
         "width": 552,
-        "height": 28,
+        "height": 84,
         "content": ""
       },
       {
         "containerID": 2,
-        "containerName": "exp_tech",
+        "containerName": "exp_2",
         "xPosition": 12,
-        "yPosition": 36,
+        "yPosition": 102,
         "width": 552,
         "height": 84,
         "content": ""
       },
       {
         "containerID": 3,
-        "containerName": "exp_finance",
+        "containerName": "exp_3",
         "xPosition": 12,
-        "yPosition": 120,
-        "width": 552,
-        "height": 84,
-        "content": ""
-      },
-      {
-        "containerID": 4,
-        "containerName": "exp_sports",
-        "xPosition": 12,
-        "yPosition": 204,
+        "yPosition": 202,
         "width": 552,
         "height": 84,
         "content": ""

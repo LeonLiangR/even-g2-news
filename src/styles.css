@@ -159,10 +159,14 @@ body {
   margin-bottom: 7px;
 }
 
+.g2-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .g2-exp-block {
-  margin-bottom: 8px;
-  padding-bottom: 6px;
-  border-bottom: 1px dashed rgba(66, 255, 123, 0.18);
+  margin-bottom: 12px;
+  white-space: pre-wrap;
 }
 
 .g2-exp-block:last-child {

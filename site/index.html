@@ -22,9 +22,9 @@
           document.getElementById('preview').textContent =
             '更新时间：' + d.updatedAt + '\n\n' +
             '=== 卡片视图 (仅标题) ===\n' +
-            [d.widget.cardHeader, d.widget.cardTech, d.widget.cardFinance, d.widget.cardSports, d.widget.cardExtra].join('\n') +
+            d.widget.cardBody +
             '\n\n=== 展开视图 (标题 + 摘要) ===\n' +
-            [d.widget.expHeader, d.widget.expTech, d.widget.expFinance, d.widget.expSports].join('\n\n');
+            [d.widget.exp1, d.widget.exp2, d.widget.exp3].join('\n\n');
         })
         .catch(e => {
           document.getElementById('preview').textContent = '加载失败：' + e;

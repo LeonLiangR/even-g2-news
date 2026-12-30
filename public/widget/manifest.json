@@ -13,60 +13,27 @@
       "url": "https://leonliangr.github.io/even-g2-news/news.json"
     },
     "responseMap": {
-      "cardHeader": "$.widget.cardHeader",
-      "cardTech": "$.widget.cardTech",
-      "cardFinance": "$.widget.cardFinance",
-      "cardSports": "$.widget.cardSports",
-      "cardExtra": "$.widget.cardExtra",
-      "expHeader": "$.widget.expHeader",
-      "expTech": "$.widget.expTech",
-      "expFinance": "$.widget.expFinance",
-      "expSports": "$.widget.expSports"
+      "cardBody": "$.widget.cardBody",
+      "exp1": "$.widget.exp1",
+      "exp2": "$.widget.exp2",
+      "exp3": "$.widget.exp3"
     }
   },
   "defaultData": {
     "config": {},
     "response": {
       "widget": {
-        "cardHeader": "头条快讯",
-        "cardTech": "正在加载科技热点...",
-        "cardFinance": "正在加载财经要闻...",
-        "cardSports": "正在加载体育热门...",
-        "cardExtra": "正在同步最新头条...",
-        "expHeader": "头条摘要",
-        "expTech": "正在加载科技摘要...",
-        "expFinance": "正在加载财经摘要...",
-        "expSports": "正在加载体育摘要..."
+        "cardBody": "正在同步最新热点...",
+        "exp1": "正在加载科技摘要...",
+        "exp2": "正在加载财经摘要...",
+        "exp3": "正在加载体育摘要..."
       }
     }
   },
   "bindings": {
-    "card_header": {
-      "from": "data.cardHeader"
-    },
-    "card_tech": {
-      "from": "data.cardTech"
-    },
-    "card_finance": {
-      "from": "data.cardFinance"
-    },
-    "card_sports": {
-      "from": "data.cardSports"
-    },
-    "card_extra": {
-      "from": "data.cardExtra"
-    },
-    "exp_header": {
-      "from": "data.expHeader"
-    },
-    "exp_tech": {
-      "from": "data.expTech"
-    },
-    "exp_finance": {
-      "from": "data.expFinance"
-    },
-    "exp_sports": {
-      "from": "data.expSports"
-    }
+    "card_body": { "from": "data.cardBody" },
+    "exp_1": { "from": "data.exp1" },
+    "exp_2": { "from": "data.exp2" },
+    "exp_3": { "from": "data.exp3" }
   }
 }

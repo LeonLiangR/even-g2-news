@@ -2,8 +2,8 @@ name: Update Even G2 News Feed
 
 on:
   schedule:
-    # Every 15 minutes (0 cost on public repos, gentle cadence)
-    - cron: '*/15 * * * *'
+    # Off-peak minutes (:07, :27, :47) avoid GitHub Actions :00/:15/:30/:45 queue congestion
+    - cron: '7,27,47 * * * *'
   workflow_dispatch:
   push:
     branches: [main]

@@ -16,15 +16,10 @@ export interface NewsItem {
 }
 
 export interface WidgetTextPayload {
-  cardHeader: string
-  cardTech: string
-  cardFinance: string
-  cardSports: string
-  cardExtra: string
-  expHeader: string
-  expTech: string
-  expFinance: string
-  expSports: string
+  cardBody: string
+  exp1: string
+  exp2: string
+  exp3: string
 }
 
 export interface SourceStatus {

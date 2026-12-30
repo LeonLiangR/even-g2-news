@@ -1,13 +1,22 @@
 import { DEFAULT_FEED_URL } from './config'
+import fallbackNewsJson from './fallback-news.json'
 import type { NewsFeedPayload } from './types'
+
+const BUNDLED_FALLBACK = fallbackNewsJson as unknown as NewsFeedPayload
 
 function isPlaceholderUrl(url: string): boolean {
   return !url || url.includes('YOUR_GITHUB_USERNAME')
 }
 
+export function getBundledFallbackFeed(): NewsFeedPayload {
+  return BUNDLED_FALLBACK
+}
+
 export async function fetchNewsFeed(customUrl?: string): Promise<{
   payload: NewsFeedPayload
   usedUrl: string
+  isFallback: boolean
+  errorDetail?: string
 }> {
   const candidates: string[] = []
   const trimmed = (customUrl ?? '').trim()
@@ -17,16 +26,14 @@ export async function fetchNewsFeed(customUrl?: string): Promise<{
   if (!isPlaceholderUrl(DEFAULT_FEED_URL) && !candidates.includes(DEFAULT_FEED_URL)) {
     candidates.push(DEFAULT_FEED_URL)
   }
-  // Always include bundled/local news.json as fallback for local dev or offline preview
-  candidates.push('./news.json')
 
-  let lastError: unknown = null
+  let lastErrorMsg = ''
   for (const base of candidates) {
     const sep = base.includes('?') ? '&' : '?'
     const reqUrl = `${base}${sep}t=${Date.now()}`
     try {
       const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 12_000)
+      const timer = setTimeout(() => controller.abort(), 8000)
       const resp = await fetch(reqUrl, {
         cache: 'no-store',
         signal: controller.signal,
@@ -37,13 +44,18 @@ export async function fetchNewsFeed(customUrl?: string): Promise<{
       }
       const data = (await resp.json()) as NewsFeedPayload
       if (!data || !Array.isArray(data.items) || !data.widget) {
-        throw new Error('Invalid news.json format')
+        throw new Error('JSON格式不匹配')
       }
-      return { payload: data, usedUrl: base }
+      return { payload: data, usedUrl: base, isFallback: false }
     } catch (err) {
-      lastError = err
+      lastErrorMsg = err instanceof Error ? err.message : String(err)
     }
   }
 
-  throw lastError instanceof Error ? lastError : new Error('Failed to load news feed')
+  return {
+    payload: BUNDLED_FALLBACK,
+    usedUrl: 'bundled-cache',
+    isFallback: true,
+    errorDetail: lastErrorMsg || '网络不可用，已显示离线缓存',
+  }
 }
