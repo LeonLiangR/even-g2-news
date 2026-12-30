@@ -53,7 +53,7 @@ USER_AGENT = (
 )
 
 # G2 display metrics for Widget (fixed 20px font, 28px line height)
-CARD_INNER_PX = 324      # 352px card minus margins
+CARD_INNER_PX = 330      # 352px card (x=8, w=336) minus 6px anti-wrap margin
 EXPANDED_INNER_PX = 548  # 576px expanded minus margins
 MAX_WIDGET_LIVE_BYTES = 500
 MAX_RAW_BODY_FOR_AI = 1500  # Rich article body excerpt for full-article AI synthesis
@@ -759,8 +759,15 @@ def load_ai_cache(root: Path) -> dict[str, dict[str, str]]:
             raw = http_get(f"{loc}?t={int(time.time())}", timeout=6) if kind == "url" else Path(loc).read_text(encoding="utf-8")
             data = json.loads(raw)
             for it in data.get("items", []):
-                if it.get("aiSummarized") and it.get("id") and it.get("title") and it.get("summary"):
+                if (
+                    it.get("aiSummarized")
+                    and it.get("id")
+                    and it.get("cardTitle")
+                    and it.get("title")
+                    and it.get("summary")
+                ):
                     cache[it["id"]] = {
+                        "cardTitle": it["cardTitle"],
                         "title": it["title"],
                         "oneLiner": it.get("oneLiner") or it["summary"],
                         "summary": it["summary"],
@@ -774,17 +781,20 @@ def load_ai_cache(root: Path) -> dict[str, dict[str, str]]:
 
 AI_SYSTEM_PROMPT = """你是一位服务于智能眼镜（Even G2 单色微显屏）的资深中文深度新闻主编。
 请阅读每篇输入文章的原标题和正文节选，严格用简体中文输出高质量改写结果，只返回合法 JSON 对象：
-{"items": [{"id": "原样返回id", "title": "...", "oneLiner": "...", "summary": "..."}]}
+{"items": [{"id": "原样返回id", "cardTitle": "...", "title": "...", "oneLiner": "...", "summary": "..."}]}
 
 写作要求（必须严格遵守）：
-1. title（重写标题，15–25个汉字）：
-   - 彻底去除标题党、播客期号（如 Vol.151）、栏目名（如 App+1 |、言短意长丨）和空洞悬念；
-   - 用平实凝练的新闻语言直击核心主体和事件，让读者扫一眼就能看懂文章讲什么；
-   - 不要加任何来源前缀（不要写[36氪]或【虎嗅】等），结尾不要加句号。
-2. oneLiner（一句话核心看点，20–26个汉字）：
+1. cardTitle（看板单行极简标题，严格 10–14 个汉字）：
+   - 用于智能眼镜 352px 窄屏单行展示，视觉宽度绝对不能超过 14 个汉字（含英文单词或数字时整体等效宽度不超过 14 汉字，如「OpenAI发布新模型GPT-Ada」）；
+   - 必须是主谓宾完整、一扫就懂核心事件的短句（例如「百度文心智能体平台宣布停运」「小鹏明年海外销量目标翻倍」「国资委加码央企回购稳市」）；
+   - 严禁省略号、严禁标题党、严禁来源前缀或多余引号，结尾不加任何标点。
+2. title（完整精炼标题，15–24 个汉字）：
+   - 用于眼镜展开页与插件阅读列表；彻底去除标题党、播客期号（如 Vol.151）、栏目名（如 App+1 |、言短意长丨）；
+   - 用平实凝练的新闻语言完整交代主体与事件；不加任何来源前缀（不要写[36氪]或【虎嗅】等），结尾不要加句号。
+3. oneLiner（一句话核心看点，20–26 个汉字）：
    - 用一句话点破文章最重要的结论、数据或核心判断，供眼镜看板展开页单行展示；
    - 不要重复标题字面内容。
-3. summary（精炼深度摘要，105–145个汉字）：
+4. summary（精炼深度摘要，105–145 个汉字）：
    - 跳过文章开头的闲聊、铺垫和人物寒暄，直接提炼整篇报道的「核心事件/观点 + 关键事实与数据 + 背后的趋势或意义」；
    - 必须以完整中文句号收尾，不要用列表符号或换行，写成一个流畅自然的高密度段落；
    - 不使用任何 Emoji，只基于原文事实，严禁编造原文没有的数据。"""
@@ -813,12 +823,17 @@ def parse_ai_json_items(content: str) -> dict[str, dict[str, str]]:
         eid = str(entry.get("id") or "").strip()
         t = clean_text(str(entry.get("title") or "")).rstrip("。.!?！？ ")
         t = re.sub(r"^(?:【[^】]{1,10}】|\[[^\]]{1,10}\])\s*", "", t).strip()
+        ct = clean_text(str(entry.get("cardTitle") or "")).rstrip("。.!?！？… ")
+        ct = re.sub(r"^(?:【[^】]{1,10}】|\[[^\]]{1,10}\])\s*", "", ct).strip()
+        if len(ct) < 5:
+            ct = truncate_px(t, CARD_INNER_PX - 22)
         ol = clean_text(str(entry.get("oneLiner") or ""))
         sm = clean_text(str(entry.get("summary") or ""))
         if len(sm) > 185:
             sm = smart_sentence_clip(sm, 100, 170)
         if eid and len(t) >= 6 and len(sm) >= 35:
             out[eid] = {
+                "cardTitle": ct,
                 "title": t,
                 "oneLiner": ol if len(ol) >= 10 else truncate_px(sm, EXPANDED_INNER_PX - 22),
                 "summary": sm,
@@ -981,6 +996,7 @@ def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, A
     for it in items:
         cached = cache.get(it["id"])
         if cached:
+            it["cardTitle"] = cached["cardTitle"]
             it["title"] = cached["title"]
             it["oneLiner"] = cached["oneLiner"]
             it["summary"] = cached["summary"]
@@ -1004,6 +1020,7 @@ def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, A
             for it in batch:
                 rewritten = ai_map.get(it["id"])
                 if rewritten:
+                    it["cardTitle"] = rewritten["cardTitle"]
                     it["title"] = rewritten["title"]
                     it["oneLiner"] = rewritten["oneLiner"]
                     it["summary"] = rewritten["summary"]
@@ -1025,7 +1042,7 @@ def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, A
 
 
 # =============================================================================
-# Deduplication & 4-Slot Widget Selection Across 7 Deep Sources
+# Deduplication & 5-Slot Card + 4-Slot Expanded Selection Across 7 Deep Sources
 # =============================================================================
 
 def title_similarity(a: str, b: str) -> float:
@@ -1051,12 +1068,12 @@ def pick_best_widget_item(items: list[dict[str, Any]], exclude_titles: set[str])
         if not any(title_similarity(it["title"], t) >= 0.6 for t in exclude_titles)
     ]
     for it in filtered:
-        if it.get("aiSummarized") and len(it["title"]) >= 12:
+        if it.get("aiSummarized") and len(it.get("cardTitle") or it["title"]) >= 8:
             return it
     for it in filtered:
         t_clean = re.sub(r"[。！？.!?…\s]+$", "", it["title"])
         s_clean = re.sub(r"[。！？.!?…\s]+$", "", it["summary"])
-        if len(t_clean) >= 14 and s_clean != t_clean and len(s_clean) >= 24:
+        if len(t_clean) >= 12 and s_clean != t_clean and len(s_clean) >= 24:
             return it
     return filtered[0] if filtered else None
 
@@ -1069,7 +1086,10 @@ def build_widget_payload(
         ["geekpark", "36kr"] if hour_slot % 2 == 0 else ["36kr", "geekpark"],
         ["ft", "thepaper"] if hour_slot % 2 == 0 else ["thepaper", "ft"],
         ["huxiu", "sspai"] if hour_slot % 2 == 0 else ["sspai", "huxiu"],
-        ["gcores", "thepaper", "sspai", "geekpark", "36kr", "huxiu", "ft"],
+        ["thepaper", "ft", "36kr", "geekpark"] if hour_slot % 2 == 0 else ["ft", "thepaper", "geekpark", "36kr"],
+        ["sspai", "gcores", "huxiu", "36kr", "geekpark", "thepaper", "ft"]
+        if hour_slot % 2 == 0
+        else ["gcores", "huxiu", "sspai", "36kr", "geekpark", "thepaper", "ft"],
     ]
 
     picked: list[dict[str, Any] | None] = []
@@ -1097,10 +1117,10 @@ def build_widget_payload(
                 picked[i] = cand
                 used_titles.add(cand["title"])
 
-    def fmt_card_two_lines(idx: int, fallback: str) -> str:
+    def fmt_card_one_line(idx: int, fallback: str) -> str:
         it = picked[idx] if idx < len(picked) else None
-        raw = it["title"] if it else fallback
-        return clamp_utf8_bytes(fit_multiline(f"• {raw}", CARD_INNER_PX, 2))
+        raw = (it.get("cardTitle") or it["title"]) if it else fallback
+        return clamp_utf8_bytes(truncate_px(f"• {raw}", CARD_INNER_PX))
 
     def fmt_exp_two_lines(idx: int, fallback: str) -> str:
         it = picked[idx] if idx < len(picked) else None
@@ -1112,14 +1132,15 @@ def build_widget_payload(
         return clamp_utf8_bytes(f"{line1}\n{line2}")
 
     return {
-        "card1": fmt_card_two_lines(0, "暂无科技深度内容"),
-        "card2": fmt_card_two_lines(1, "暂无政经深度内容"),
-        "card3": fmt_card_two_lines(2, "暂无商业产品内容"),
-        "card4": fmt_card_two_lines(3, "暂无专题精选内容"),
+        "card1": fmt_card_one_line(0, "暂无科技深度内容"),
+        "card2": fmt_card_one_line(1, "暂无政经深度内容"),
+        "card3": fmt_card_one_line(2, "暂无商业产品内容"),
+        "card4": fmt_card_one_line(3, "暂无深度报道内容"),
+        "card5": fmt_card_one_line(4, "暂无专题精选内容"),
         "exp1": fmt_exp_two_lines(0, "暂无科技深度内容"),
         "exp2": fmt_exp_two_lines(1, "暂无政经深度内容"),
         "exp3": fmt_exp_two_lines(2, "暂无商业产品内容"),
-        "exp4": fmt_exp_two_lines(3, "暂无专题精选内容"),
+        "exp4": fmt_exp_two_lines(3, "暂无深度报道内容"),
     }
 
 
@@ -1182,7 +1203,7 @@ def main() -> int:
     widget = build_widget_payload(source_map, hour_slot=now.hour)
 
     payload = {
-        "version": 4,
+        "version": 5,
         "updatedAt": updated_at,
         "updatedTime": hhmm,
         "ai": ai_stats,
@@ -1211,7 +1232,7 @@ def main() -> int:
     print("AI stats:", json.dumps(ai_stats, ensure_ascii=False))
     print("Sources:", json.dumps(source_status, ensure_ascii=False))
     print("\n--- G2 Card Preview ---")
-    for k in ("card1", "card2", "card3", "card4"):
+    for k in ("card1", "card2", "card3", "card4", "card5"):
         print(f"  [{k}]: {widget[k]}")
     print("\n--- G2 Expanded Preview ---")
     for k in ("exp1", "exp2", "exp3", "exp4"):

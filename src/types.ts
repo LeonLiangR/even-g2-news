@@ -13,8 +13,12 @@ export interface NewsItem {
   category: Exclude<CategoryKey, 'all'>
   source: string
   sourceCode: string
+  cardTitle?: string
   title: string
+  originalTitle?: string
+  oneLiner?: string
   summary: string
+  aiSummarized?: boolean
   publishedAt: string
   timestamp: number
   url: string
@@ -25,6 +29,7 @@ export interface WidgetTextPayload {
   card2: string
   card3: string
   card4: string
+  card5?: string
   exp1: string
   exp2: string
   exp3: string

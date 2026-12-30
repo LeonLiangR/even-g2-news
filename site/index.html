@@ -13,7 +13,7 @@
   </head>
   <body>
     <h1>Even G2 热点快讯 · 静态 JSON 数据源</h1>
-    <p>本页面由 GitHub Actions 每 15 分钟自动更新，JSON 接口地址：<a href="./news.json"><code>./news.json</code></a></p>
+    <p>本页面由 GitHub Actions 每小时自动更新并经免费 AI 改写，JSON 接口地址：<a href="./news.json"><code>./news.json</code></a></p>
     <pre id="preview">加载中...</pre>
     <script>
       fetch('./news.json?t=' + Date.now())
@@ -21,9 +21,9 @@
         .then(d => {
           document.getElementById('preview').textContent =
             '更新时间：' + d.updatedAt + '\n\n' +
-            '=== 卡片视图 (4条深度标题 · 7大中文深度源轮换) ===\n' +
-            [d.widget.card1, d.widget.card2, d.widget.card3, d.widget.card4].join('\n\n') +
-            '\n\n=== 展开视图 (4条标题 + 摘要) ===\n' +
+            '=== 卡片视图 (5条单行 AI 精炼标题 · 7大中文深度源轮换) ===\n' +
+            [d.widget.card1, d.widget.card2, d.widget.card3, d.widget.card4, d.widget.card5].filter(Boolean).join('\n') +
+            '\n\n=== 展开视图 (4条完整标题 + 一句话看点) ===\n' +
             [d.widget.exp1, d.widget.exp2, d.widget.exp3, d.widget.exp4].join('\n\n');
         })
         .catch(e => {

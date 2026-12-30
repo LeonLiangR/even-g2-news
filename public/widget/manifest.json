@@ -17,6 +17,7 @@
       "card2": "$.widget.card2",
       "card3": "$.widget.card3",
       "card4": "$.widget.card4",
+      "card5": "$.widget.card5",
       "exp1": "$.widget.exp1",
       "exp2": "$.widget.exp2",
       "exp3": "$.widget.exp3",
@@ -27,14 +28,15 @@
     "config": {},
     "response": {
       "widget": {
-        "card1": "正在同步36氪深度...",
-        "card2": "正在同步少数派...",
-        "card3": "正在同步虎嗅...",
-        "card4": "正在同步FT中文网...",
-        "exp1": "正在加载36氪摘要...",
-        "exp2": "正在加载少数派摘要...",
-        "exp3": "正在加载虎嗅摘要...",
-        "exp4": "正在加载FT摘要..."
+        "card1": "正在同步极客公园...",
+        "card2": "正在同步FT中文网...",
+        "card3": "正在同步虎嗅深度...",
+        "card4": "正在同步澎湃新闻...",
+        "card5": "正在同步少数派...",
+        "exp1": "正在加载极客公园摘要...",
+        "exp2": "正在加载FT中文网摘要...",
+        "exp3": "正在加载虎嗅深度摘要...",
+        "exp4": "正在加载澎湃新闻摘要..."
       }
     }
   },
@@ -43,6 +45,7 @@
     "card_2": { "from": "data.card2" },
     "card_3": { "from": "data.card3" },
     "card_4": { "from": "data.card4" },
+    "card_5": { "from": "data.card5" },
     "exp_1": { "from": "data.exp1" },
     "exp_2": { "from": "data.exp2" },
     "exp_3": { "from": "data.exp3" },
