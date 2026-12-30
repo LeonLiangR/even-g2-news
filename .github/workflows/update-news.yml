@@ -16,6 +16,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  models: read
 
 concurrency:
   group: pages-news
@@ -33,7 +34,10 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Fetch latest curated Chinese news
+      - name: Fetch latest curated Chinese news with AI summarization
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXISTING_FEED_URL: https://leonliangr.github.io/even-g2-news/news.json
         run: python3 scripts/fetch_news.py
 
       - name: Setup GitHub Pages
