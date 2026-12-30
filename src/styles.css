@@ -164,6 +164,17 @@ body {
   word-break: break-word;
 }
 
+.g2-row {
+  margin-bottom: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.g2-row:last-child {
+  margin-bottom: 0;
+}
+
 .g2-exp-block {
   margin-bottom: 12px;
   white-space: pre-wrap;

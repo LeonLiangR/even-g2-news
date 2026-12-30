@@ -16,10 +16,15 @@ export interface NewsItem {
 }
 
 export interface WidgetTextPayload {
-  cardBody: string
+  card1: string
+  card2: string
+  card3: string
+  card4: string
+  card5: string
   exp1: string
   exp2: string
   exp3: string
+  exp4: string
 }
 
 export interface SourceStatus {

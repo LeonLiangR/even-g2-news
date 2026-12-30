@@ -632,51 +632,81 @@ def build_widget_payload(
     _hhmm: str,
 ) -> dict[str, str]:
     """
-    Build exact G2 Dashboard Widget fields:
-      - Card (352x288): Single unified container (`card_body`, height=280 / 10 lines)
-        with 3 clean bullet headlines separated by uniform blank lines (`\\n\\n`).
-        No header bar, no awkward empty gap after short 1-line titles.
-      - Expanded (576x288): 3 distinct containers (`exp_1`, `exp_2`, `exp_3`,
-        each height=84 / 3 lines) separated by uniform 16px vertical paragraph gaps.
-        Line 1 = `• title`, Lines 2-3 = indented summary.
+    Plan B G2 Dashboard Widget layout:
+      - Card (352x288): 5 single-line containers (height=28 each, uniform 26px gaps).
+        Strict single-line truncation guarantees 100% identical spacing across all 5 items.
+      - Expanded (576x288): 4 two-line containers (height=56 each, uniform 20px gaps).
+        Line 1 = `• title` (1 full line ~25 CJK chars), Line 2 = indented 1-line summary.
     """
-    def pick_best(items: list[dict[str, Any]]) -> dict[str, Any] | None:
-        # Prefer top item that actually carries an informative summary distinct from the title
+    def rank_informative(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        good, rest = [], []
         for it in items:
             t_clean = re.sub(r"[。！？.!?…\s]+$", "", it["title"])
             s_clean = re.sub(r"[。！？.!?…\s]+$", "", it["summary"])
             if s_clean != t_clean and len(s_clean) >= 24:
-                return it
-        return items[0] if items else None
+                good.append(it)
+            else:
+                rest.append(it)
+        return good + rest
 
-    top_tech = pick_best(tech_items)
-    top_fin = pick_best(finance_items)
-    top_sport = pick_best(sports_items)
+    tech_ranked = rank_informative(tech_items)
+    fin_ranked = rank_informative(finance_items)
+    sport_ranked = rank_informative(sports_items)
 
-    def fmt_card_item(item: dict[str, Any] | None, fallback: str) -> str:
-        raw = item["title"] if item else fallback
-        return fit_multiline(f"• {raw}", CARD_INNER_PX, 2)
+    picked: list[dict[str, Any]] = []
 
-    def fmt_exp_block(item: dict[str, Any] | None, fallback: str) -> str:
-        if not item:
+    def take_next(pool: list[dict[str, Any]], prefer_diff_source: str | None = None) -> None:
+        used_titles = [p["title"] for p in picked]
+        candidates = [
+            it for it in pool
+            if not any(title_similarity(it["title"], t) >= 0.6 for t in used_titles)
+        ]
+        if prefer_diff_source:
+            diff = [it for it in candidates if it["source"] != prefer_diff_source]
+            if diff:
+                picked.append(diff[0])
+                return
+        if candidates:
+            picked.append(candidates[0])
+
+    # Balanced top 5 across 科技 / 金融 / 体育 (and both sports sources when available)
+    take_next(tech_ranked)
+    take_next(fin_ranked)
+    take_next(sport_ranked)
+    take_next(fin_ranked)
+    first_sport_src = next((p["source"] for p in picked if p["category"] == "sports"), None)
+    take_next(sport_ranked, prefer_diff_source=first_sport_src)
+    # Fill remaining slots if any category had fewer items
+    for fallback_pool in (tech_ranked, fin_ranked, sport_ranked):
+        while len(picked) < 5:
+            before = len(picked)
+            take_next(fallback_pool)
+            if len(picked) == before:
+                break
+
+    def fmt_card_single(idx: int, fallback: str) -> str:
+        raw = picked[idx]["title"] if idx < len(picked) else fallback
+        # Strictly fit 1 line inside 328px container (leaving 10px LVGL safety margin)
+        return clamp_utf8_bytes(truncate_px(f"• {raw}", CARD_INNER_PX - 10))
+
+    def fmt_exp_two_lines(idx: int, fallback: str) -> str:
+        if idx >= len(picked):
             return f"• {fallback}\n  暂无摘要"
-        line1 = truncate_px(f"• {item['title']}", EXPANDED_INNER_PX)
-        # Reserve 12px for leading 2-space indent so summary visually nests under title
-        body = "  " + fit_multiline(item["summary"], EXPANDED_INNER_PX - 12, 2)
-        return clamp_utf8_bytes(f"{line1}\n{body}")
-
-    card_items = [
-        fmt_card_item(top_tech, "暂无科技热点"),
-        fmt_card_item(top_fin, "暂无重要财经快讯"),
-        fmt_card_item(top_sport, "暂无体育头条"),
-    ]
-    card_body = clamp_utf8_bytes("\n\n".join(card_items))
+        it = picked[idx]
+        line1 = truncate_px(f"• {it['title']}", EXPANDED_INNER_PX - 8)
+        line2 = "  " + truncate_px(it["summary"], EXPANDED_INNER_PX - 22)
+        return clamp_utf8_bytes(f"{line1}\n{line2}")
 
     return {
-        "cardBody": card_body,
-        "exp1": fmt_exp_block(top_tech, "暂无科技热点"),
-        "exp2": fmt_exp_block(top_fin, "暂无重要财经快讯"),
-        "exp3": fmt_exp_block(top_sport, "暂无体育头条"),
+        "card1": fmt_card_single(0, "暂无科技热点"),
+        "card2": fmt_card_single(1, "暂无重要财经快讯"),
+        "card3": fmt_card_single(2, "暂无体育头条"),
+        "card4": fmt_card_single(3, "暂无更多财经快讯"),
+        "card5": fmt_card_single(4, "暂无更多体育热门"),
+        "exp1": fmt_exp_two_lines(0, "暂无科技热点"),
+        "exp2": fmt_exp_two_lines(1, "暂无重要财经快讯"),
+        "exp3": fmt_exp_two_lines(2, "暂无体育头条"),
+        "exp4": fmt_exp_two_lines(3, "暂无更多要闻"),
     }
 
 
@@ -777,11 +807,12 @@ def main() -> int:
 
     print(f"Generated news.json ({size_bytes} bytes) at {updated_at}")
     print("Sources:", json.dumps(source_status, ensure_ascii=False))
-    print("\n--- G2 Card Preview (352x288, titles only, uniform gaps) ---")
-    cb = widget["cardBody"]
-    print(f"  [cardBody] ({len(cb.encode('utf-8'))}B):\n    " + cb.replace("\n", "\n    "))
-    print("\n--- G2 Expanded Preview (576x288, titles + summaries, 16px gaps) ---")
-    for k in ("exp1", "exp2", "exp3"):
+    print("\n--- G2 Card Preview (352x288, 5 single-line titles, 26px uniform gaps) ---")
+    for k in ("card1", "card2", "card3", "card4", "card5"):
+        v = widget[k]
+        print(f"  [{k}] ({len(v.encode('utf-8'))}B): {v}")
+    print("\n--- G2 Expanded Preview (576x288, 4 items: title + 1-line summary, 20px gaps) ---")
+    for k in ("exp1", "exp2", "exp3", "exp4"):
         v = widget[k]
         print(f"  [{k}] ({len(v.encode('utf-8'))}B):\n    " + v.replace("\n", "\n    "))
     return 0

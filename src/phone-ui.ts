@@ -58,7 +58,11 @@ export class PhoneUI {
     const cardPreviewHtml = w
       ? `
         <div class="g2-screen g2-card">
-          <div class="g2-pre">${escapeHtml(w.cardBody)}</div>
+          <div class="g2-row">${escapeHtml(w.card1)}</div>
+          <div class="g2-row">${escapeHtml(w.card2)}</div>
+          <div class="g2-row">${escapeHtml(w.card3)}</div>
+          <div class="g2-row">${escapeHtml(w.card4)}</div>
+          <div class="g2-row">${escapeHtml(w.card5)}</div>
         </div>
       `
       : '<div class="g2-screen g2-card"><div class="g2-dim">等待数据...</div></div>'
@@ -69,6 +73,7 @@ export class PhoneUI {
           <div class="g2-exp-block">${escapeHtml(w.exp1).replace(/\n/g, '<br/>')}</div>
           <div class="g2-exp-block">${escapeHtml(w.exp2).replace(/\n/g, '<br/>')}</div>
           <div class="g2-exp-block">${escapeHtml(w.exp3).replace(/\n/g, '<br/>')}</div>
+          <div class="g2-exp-block">${escapeHtml(w.exp4).replace(/\n/g, '<br/>')}</div>
         </div>
       `
       : '<div class="g2-screen g2-expanded"><div class="g2-dim">等待数据...</div></div>'
