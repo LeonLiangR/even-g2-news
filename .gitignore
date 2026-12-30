@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.ehpk
+.DS_Store
+public/news.json
+site/news.json

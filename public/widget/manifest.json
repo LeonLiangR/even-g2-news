@@ -1,0 +1,72 @@
+{
+  "layout": "layout.json",
+  "icon": "icon.png",
+  "config": {},
+  "interval": {
+    "seconds": 600
+  },
+  "data": {
+    "interval": 600,
+    "endpoint": "https://leonliangr.github.io/even-g2-news/news.json",
+    "request": {
+      "method": "GET",
+      "url": "https://leonliangr.github.io/even-g2-news/news.json"
+    },
+    "responseMap": {
+      "cardHeader": "$.widget.cardHeader",
+      "cardTech": "$.widget.cardTech",
+      "cardFinance": "$.widget.cardFinance",
+      "cardSports": "$.widget.cardSports",
+      "cardExtra": "$.widget.cardExtra",
+      "expHeader": "$.widget.expHeader",
+      "expTech": "$.widget.expTech",
+      "expFinance": "$.widget.expFinance",
+      "expSports": "$.widget.expSports"
+    }
+  },
+  "defaultData": {
+    "config": {},
+    "response": {
+      "widget": {
+        "cardHeader": "头条快讯",
+        "cardTech": "[科] 正在加载36氪热点...",
+        "cardFinance": "[金] 正在加载财联社要闻...",
+        "cardSports": "[体] 正在加载体育热门...",
+        "cardExtra": "[热] 正在同步最新头条...",
+        "expHeader": "头条摘要",
+        "expTech": "[科] 加载科技摘要...",
+        "expFinance": "[金] 加载财经摘要...",
+        "expSports": "[体] 加载体育摘要..."
+      }
+    }
+  },
+  "bindings": {
+    "card_header": {
+      "from": "data.cardHeader"
+    },
+    "card_tech": {
+      "from": "data.cardTech"
+    },
+    "card_finance": {
+      "from": "data.cardFinance"
+    },
+    "card_sports": {
+      "from": "data.cardSports"
+    },
+    "card_extra": {
+      "from": "data.cardExtra"
+    },
+    "exp_header": {
+      "from": "data.expHeader"
+    },
+    "exp_tech": {
+      "from": "data.expTech"
+    },
+    "exp_finance": {
+      "from": "data.expFinance"
+    },
+    "exp_sports": {
+      "from": "data.expSports"
+    }
+  }
+}

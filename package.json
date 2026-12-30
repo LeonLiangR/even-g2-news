@@ -1,0 +1,25 @@
+{
+  "name": "even-g2-news",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "fetch-news": "python3 scripts/fetch_news.py",
+    "gen-icon": "python3 scripts/generate_icon.py",
+    "validate": "python3 scripts/validate_widget.py",
+    "pack": "evenhub pack app.json dist --sdk-ver 0.0.16 -o custom-news.ehpk"
+  },
+  "dependencies": {
+    "@evenrealities/even_hub_sdk": "^0.0.16",
+    "@evenrealities/pretext": "^0.1.4"
+  },
+  "devDependencies": {
+    "@evenrealities/evenhub-cli": "^0.3.2",
+    "@evenrealities/evenhub-simulator": "latest",
+    "typescript": "^5.7.2",
+    "vite": "^6.2.0"
+  }
+}

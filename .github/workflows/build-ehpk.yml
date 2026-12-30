@@ -1,0 +1,63 @@
+name: Build Even G2 Package (.ehpk)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'app.json'
+      - 'package.json'
+      - 'index.html'
+      - 'scripts/**'
+      - '.github/workflows/build-ehpk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-ehpk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Auto-configure GitHub Pages feed URL
+        run: |
+          python3 scripts/configure_repo.py "${{ github.repository_owner }}" "${{ github.event.repository.name }}"
+
+      - name: Generate icon & fresh news fixture
+        run: |
+          python3 scripts/generate_icon.py
+          python3 scripts/fetch_news.py
+
+      - name: Validate Even Hub widget & manifest rules
+        run: python3 scripts/validate_widget.py
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Type-check and build Vite bundle
+        run: npm run build
+
+      - name: Pack .ehpk
+        run: npm run pack
+
+      - name: Upload .ehpk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: custom-news-ehpk
+          path: |
+            custom-news.ehpk
+            icon.png

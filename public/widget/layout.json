@@ -1,0 +1,95 @@
+{
+  "card": {
+    "containerTotalNum": 5,
+    "textObject": [
+      {
+        "containerID": 1,
+        "containerName": "card_header",
+        "xPosition": 12,
+        "yPosition": 4,
+        "width": 328,
+        "height": 28,
+        "content": ""
+      },
+      {
+        "containerID": 2,
+        "containerName": "card_tech",
+        "xPosition": 12,
+        "yPosition": 40,
+        "width": 328,
+        "height": 56,
+        "content": ""
+      },
+      {
+        "containerID": 3,
+        "containerName": "card_finance",
+        "xPosition": 12,
+        "yPosition": 104,
+        "width": 328,
+        "height": 56,
+        "content": ""
+      },
+      {
+        "containerID": 4,
+        "containerName": "card_sports",
+        "xPosition": 12,
+        "yPosition": 168,
+        "width": 328,
+        "height": 56,
+        "content": ""
+      },
+      {
+        "containerID": 5,
+        "containerName": "card_extra",
+        "xPosition": 12,
+        "yPosition": 232,
+        "width": 328,
+        "height": 56,
+        "content": ""
+      }
+    ],
+    "imageObject": []
+  },
+  "expanded": {
+    "containerTotalNum": 4,
+    "textObject": [
+      {
+        "containerID": 1,
+        "containerName": "exp_header",
+        "xPosition": 12,
+        "yPosition": 4,
+        "width": 552,
+        "height": 28,
+        "content": ""
+      },
+      {
+        "containerID": 2,
+        "containerName": "exp_tech",
+        "xPosition": 12,
+        "yPosition": 36,
+        "width": 552,
+        "height": 84,
+        "content": ""
+      },
+      {
+        "containerID": 3,
+        "containerName": "exp_finance",
+        "xPosition": 12,
+        "yPosition": 120,
+        "width": 552,
+        "height": 84,
+        "content": ""
+      },
+      {
+        "containerID": 4,
+        "containerName": "exp_sports",
+        "xPosition": 12,
+        "yPosition": 204,
+        "width": 552,
+        "height": 84,
+        "content": ""
+      }
+    ],
+    "imageObject": []
+  }
+}

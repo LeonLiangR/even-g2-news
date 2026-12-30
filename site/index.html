@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Even G2 热点快讯数据源</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; background: #0c0f14; color: #eef2f7; max-width: 680px; margin: 40px auto; padding: 0 16px; line-height: 1.6; }
+      code { background: #1a2230; padding: 2px 6px; border-radius: 4px; color: #42ff7b; }
+      a { color: #38bdf8; }
+      pre { background: #050a06; border: 1px solid #164e28; color: #42ff7b; padding: 14px; border-radius: 10px; overflow-x: auto; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <h1>Even G2 热点快讯 · 静态 JSON 数据源</h1>
+    <p>本页面由 GitHub Actions 每 15 分钟自动更新，JSON 接口地址：<a href="./news.json"><code>./news.json</code></a></p>
+    <pre id="preview">加载中...</pre>
+    <script>
+      fetch('./news.json?t=' + Date.now())
+        .then(r => r.json())
+        .then(d => {
+          document.getElementById('preview').textContent =
+            '更新时间：' + d.updatedAt + '\n\n' +
+            '=== 卡片视图 (仅标题) ===\n' +
+            [d.widget.cardHeader, d.widget.cardTech, d.widget.cardFinance, d.widget.cardSports, d.widget.cardExtra].join('\n') +
+            '\n\n=== 展开视图 (标题 + 摘要) ===\n' +
+            [d.widget.expHeader, d.widget.expTech, d.widget.expFinance, d.widget.expSports].join('\n\n');
+        })
+        .catch(e => {
+          document.getElementById('preview').textContent = '加载失败：' + e;
+        });
+    </script>
+  </body>
+</html>
