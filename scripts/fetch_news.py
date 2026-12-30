@@ -687,8 +687,9 @@ AI_SYSTEM_PROMPT = """你是一位服务于智能眼镜（Even G2 单色微显�
 
 def call_github_models_batch(
     token: str, batch: list[dict[str, Any]]
-) -> dict[str, dict[str, str]]:
-    """Summarize & rewrite a batch of up to 4 articles in 1 GitHub Models call."""
+) -> tuple[dict[str, dict[str, str]], bool]:
+    """Summarize & rewrite a batch of up to 4 articles in 1 GitHub Models call.
+    Returns (result_map, fatal_stop)."""
     user_payload = [
         {
             "id": it["id"],
@@ -701,11 +702,14 @@ def call_github_models_batch(
     user_msg = "请改写并提炼以下文章，只返回 JSON 对象：\n" + json.dumps(user_payload, ensure_ascii=False)
 
     headers = {
+        "User-Agent": "even-g2-news/1.0",
         "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
     }
 
-    last_err = ""
+    errs: list[str] = []
     for model_name in GITHUB_MODELS_CANDIDATES:
         body = {
             "model": model_name,
@@ -718,9 +722,18 @@ def call_github_models_batch(
             ],
         }
         try:
-            raw = http_post_json(GITHUB_MODELS_ENDPOINT, body, headers=headers, timeout=35)
-            resp = json.loads(raw)
-            content = resp["choices"][0]["message"]["content"]
+            data_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            req = urllib.request.Request(GITHUB_MODELS_ENDPOINT, data=data_bytes, headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=35) as resp:
+                status = resp.status
+                raw = resp.read().decode("utf-8", errors="ignore")
+            if not raw.strip():
+                errs.append(f"{model_name}: empty body (HTTP {status})")
+                continue
+            parsed_resp = json.loads(raw)
+            content = (parsed_resp.get("choices") or [{}])[0].get("message", {}).get("content", "")
+            # Strip optional ```json fences
+            content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
             parsed = json.loads(content)
             out: dict[str, dict[str, str]] = {}
             for entry in parsed.get("items", []):
@@ -735,21 +748,25 @@ def call_github_models_batch(
                         "summary": sm[:180],
                     }
             if out:
-                return out
+                return out, False
+            errs.append(f"{model_name}: parsed 0 items from {content[:120]}")
         except urllib.error.HTTPError as e:
             err_body = ""
             try:
-                err_body = e.read().decode("utf-8", errors="ignore")[:180]
+                err_body = e.read().decode("utf-8", errors="ignore")[:220]
             except Exception:
                 pass
-            last_err = f"{model_name} HTTP {e.code}: {err_body}"
+            errs.append(f"{model_name} HTTP {e.code}: {err_body}")
+            if e.code in (401, 403):
+                print(f"[AI] auth/permission error: {' | '.join(errs)}", file=sys.stderr)
+                return {}, True
             if e.code == 429:
                 time.sleep(3)
         except Exception as e:
-            last_err = f"{model_name}: {e}"
+            errs.append(f"{model_name}: {type(e).__name__}: {e}")
 
-    print(f"[AI] batch skipped ({last_err})", file=sys.stderr)
-    return {}
+    print(f"[AI] batch skipped ({' | '.join(errs)})", file=sys.stderr)
+    return {}, False
 
 
 def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, Any]:
@@ -774,7 +791,7 @@ def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, A
         batch_size = 4
         for start in range(0, len(pending), batch_size):
             batch = pending[start : start + batch_size]
-            ai_map = call_github_models_batch(token, batch)
+            ai_map, fatal = call_github_models_batch(token, batch)
             for it in batch:
                 rewritten = ai_map.get(it["id"])
                 if rewritten:
@@ -783,8 +800,9 @@ def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, A
                     it["summary"] = rewritten["summary"]
                     it["aiSummarized"] = True
                     generated += 1
+            if fatal:
+                break
             if start + batch_size < len(pending):
-                # Gentle pacing to stay well within GitHub Models 15 RPM free limit
                 time.sleep(1.2)
 
     return {
