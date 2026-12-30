@@ -689,6 +689,7 @@ def detect_ai_provider() -> dict[str, Any] | None:
         models = [custom_model] if custom_model else [
             "gemini-flash-latest",
             "gemini-flash-lite-latest",
+            "gemini-3.5-flash-lite",
         ]
         return {
             "kind": "gemini",
@@ -774,7 +775,7 @@ def load_ai_cache(root: Path) -> dict[str, dict[str, str]]:
         try:
             raw = http_get(f"{loc}?t={int(time.time())}", timeout=6) if kind == "url" else Path(loc).read_text(encoding="utf-8")
             data = json.loads(raw)
-            if int(data.get("version") or 0) < 7:
+            if int(data.get("version") or 0) < 8:
                 continue
             for it in data.get("items", []):
                 if (
@@ -803,16 +804,16 @@ AI_SYSTEM_PROMPT = """你是一位服务于智能眼镜（Even G2 单色微显�
 {"items": [{"id": "原样返回id", "cardBrief": "...", "expandedBrief": "...", "title": "...", "summary": "..."}]}
 
 写作要求（必须严格遵守）：
-1. cardBrief（看板首页 2 行核心快讯摘要，严格 26–30 个汉字）：
-   - 用于眼镜首页 336px × 2 行卡片框（前面带「• 」），**绝对不要写成空洞标题**，而是写成一条信息饱满、扫一眼就懂的 2 行微快讯；
-   - 必须直接包含「具体主体 + 核心动作 + 关键数字/时间/结果」，尽量顶满 27–30 汉字宽（含阿拉伯数字或英文时约 2 个半角字符算 1 汉字宽，总字符可达 31–33 字符）；
-   - 优秀示范：「国资委推进央企稳市，累计增持回购超700亿并纳入业绩考核加分」「OpenAI推出企业模型GPT-Ada，可自研芯片并缩减72%硬件开销」「百万开发者的百度文心智能体平台12月31日停运并入百度一镜」；
-   - 不加来源前缀（不要写[36氪]），不要换行、不要省略号，结尾不加句号。
-2. expandedBrief（看板点开后 2 行深度正文摘要，严格 46–52 个汉字）：
-   - 用于点开后的 556px × 2 行宽屏框（前面带「• 」），屏幕比首页宽 65%，**信息量必须明显比 cardBrief 更充实**；
-   - 在首页核心事实基础上，补充更多「具体数据细节 + 背景原因 + 行业影响或后续动向」，写成一段自然流畅、刚好顶满两行的精华正文摘要（48–52 汉字宽，含数字/英文可达 54–56 字符）；
-   - 优秀示范：「国资委推进央企常态化稳市机制，2024年以来累计增持超400亿、回购近300亿，下一步将用足专项贷并落实容错免责」；
-   - 不要换行、不要加来源前缀、不要用省略号，结尾收在完整句意（不加末尾句号）。
+1. cardBrief（看板首页 2 行核心快讯摘要，严格 24–28 个汉字，绝对不能超过 29 字）：
+   - 用于眼镜首页 336px × 2 行窄框，**不要写成空洞短标题**，而是写成一条直接能看懂核心事实的 2 行微快讯；
+   - 必须包含「具体主体 + 核心动作 + 关键数字/时间/结果」，数字尽量用阿拉伯数字（如「5000万」而不是「五千万」）节省宽度、拉满信息量；
+   - 优秀示范（26–28字，刚好两行不截断）：「国资委推进央企稳市，累计增持回购超700亿并纳入考核加分」「OpenAI推企业模型GPT-Ada，可自研芯片并省72%硬件开销」「绿通科技拟斥资5000万至8000万回购股份并全部注销减资」；
+   - **严禁在开头加圆点•、短横线或序号**（系统会自动加），不加来源前缀，不要换行，结尾不加句号和省略号。
+2. expandedBrief（看板点开后 2 行深度正文摘要，严格 44–50 个汉字，绝对不能超过 52 字）：
+   - 用于点开后的 556px × 2 行宽屏框，比 cardBrief **信息更充实、更有来龙去脉**；
+   - 在首页核心事实基础上，补充更多「具体数据细节 + 原因背景 + 行业影响或后续动向」，阿拉伯数字优先，写成一段自然流畅、刚好顶满两行的精华摘要；
+   - 优秀示范：「国资委推进央企常态化稳市，2024年以来累计增持超400亿、回购近300亿，下一步用足专项贷并落实容错免责」；
+   - **严禁在开头加圆点•、短横线或序号**，不要换行、不要加来源前缀、不要用省略号，结尾收在完整句意（不加末尾句号）。
 3. title（插件列表标题，15–24 个汉字）：
    - 用于插件阅读器列表与详情页标题；彻底去除标题党、播客期号（如 Vol.151）、栏目名（如 App+1 |）；
    - 平实凝练直击核心事件，不加任何来源前缀，结尾不加句号。
@@ -843,10 +844,13 @@ def parse_ai_json_items(content: str) -> dict[str, dict[str, str]]:
             continue
         eid = str(entry.get("id") or "").strip()
         t = clean_text(str(entry.get("title") or "")).rstrip("。.!?！？ ")
+        t = re.sub(r"^(?:[•·\-–—\*●▪]+\s*)+", "", t)
         t = re.sub(r"^(?:【[^】]{1,10}】|\[[^\]]{1,10}\])\s*", "", t).strip()
         cb = clean_text(str(entry.get("cardBrief") or "")).rstrip("。.!?！？… ")
+        cb = re.sub(r"^(?:[•·\-–—\*●▪]+\s*)+", "", cb)
         cb = re.sub(r"^(?:【[^】]{1,10}】|\[[^\]]{1,10}\])\s*", "", cb).strip()
         eb = clean_text(str(entry.get("expandedBrief") or "")).rstrip("。.!?！？… ")
+        eb = re.sub(r"^(?:[•·\-–—\*●▪]+\s*)+", "", eb)
         eb = re.sub(r"^(?:【[^】]{1,10}】|\[[^\]]{1,10}\])\s*", "", eb).strip()
         sm = clean_text(str(entry.get("summary") or ""))
         if len(sm) > 185:
@@ -898,7 +902,7 @@ def call_gemini_batch(
     for model_name in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
         use_minimal_thinking = True
-        for attempt in range(2):
+        for attempt in range(3):
             gen_cfg = dict(base_gen_cfg)
             if use_minimal_thinking:
                 gen_cfg["thinkingConfig"] = {"thinkingLevel": "minimal"}
@@ -934,8 +938,8 @@ def call_gemini_batch(
                 if e.code == 400 and use_minimal_thinking and attempt == 0 and "thinking" in err_body.lower():
                     use_minimal_thinking = False
                     continue
-                if e.code in (500, 502, 503, 504) and attempt == 0:
-                    time.sleep(4)
+                if e.code in (500, 502, 503, 504) and attempt < 2:
+                    time.sleep(3 * (attempt + 1))
                     continue
                 if e.code == 429 and attempt == 0 and "lite" in model_name:
                     time.sleep(5)
@@ -1243,7 +1247,7 @@ def main() -> int:
     widget = build_widget_payload(source_map, hour_slot=now.hour)
 
     payload = {
-        "version": 7,
+        "version": 8,
         "updatedAt": updated_at,
         "updatedTime": hhmm,
         "ai": ai_stats,
