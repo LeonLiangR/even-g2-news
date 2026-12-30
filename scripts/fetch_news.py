@@ -53,7 +53,7 @@ USER_AGENT = (
 )
 
 # G2 display metrics for Widget (fixed 20px font, 28px line height)
-CARD_INNER_PX = 330      # 352px card (x=8, w=336) minus 6px anti-wrap margin
+CARD_INNER_PX = 332      # 352px card (x=8, w=336) minus 4px anti-wrap cushion
 EXPANDED_INNER_PX = 548  # 576px expanded minus margins
 MAX_WIDGET_LIVE_BYTES = 500
 MAX_RAW_BODY_FOR_AI = 1500  # Rich article body excerpt for full-article AI synthesis
@@ -172,6 +172,8 @@ def char_px_width(ch: str) -> float:
     code = ord(ch)
     if ch == " ":
         return 6.0
+    if ch in "•·":
+        return 12.0
     if code < 128:
         if ch in "ilI1.,:;'|![]()":
             return 7.5
@@ -758,6 +760,8 @@ def load_ai_cache(root: Path) -> dict[str, dict[str, str]]:
         try:
             raw = http_get(f"{loc}?t={int(time.time())}", timeout=6) if kind == "url" else Path(loc).read_text(encoding="utf-8")
             data = json.loads(raw)
+            if int(data.get("version") or 0) < 6:
+                continue
             for it in data.get("items", []):
                 if (
                     it.get("aiSummarized")
@@ -784,10 +788,13 @@ AI_SYSTEM_PROMPT = """你是一位服务于智能眼镜（Even G2 单色微显�
 {"items": [{"id": "原样返回id", "cardTitle": "...", "title": "...", "oneLiner": "...", "summary": "..."}]}
 
 写作要求（必须严格遵守）：
-1. cardTitle（看板单行极简标题，严格 10–14 个汉字）：
-   - 用于智能眼镜 352px 窄屏单行展示，视觉宽度绝对不能超过 14 个汉字（含英文单词或数字时整体等效宽度不超过 14 汉字，如「OpenAI发布新模型GPT-Ada」）；
-   - 必须是主谓宾完整、一扫就懂核心事件的短句（例如「百度文心智能体平台宣布停运」「小鹏明年海外销量目标翻倍」「国资委加码央企回购稳市」）；
-   - 严禁省略号、严禁标题党、严禁来源前缀或多余引号，结尾不加任何标点。
+1. cardTitle（看板单行高密度标题，目标 14–15 个汉字，严禁少于 13 字、视觉宽度不超过 15.2 个汉字）：
+   - 专门用于智能眼镜 336px 宽单行显示框（前面会加一个「• 」），**必须尽量顶满 14–15 个汉字的宽度**，把单行信息密度拉满；
+   - 严禁写 10–12 字的空泛概括！务必塞入「具体主体 + 关键动作 + 核心数字/时间/具体举措/结果」；
+   - 含阿拉伯数字或英文时，约 2 个半角数字/字母算 1 个汉字宽（总字符可到 16–17 字符，只要等效宽度在 14–15.2 个汉字之间即可）；
+   - 反面教材（太短太虚）：「三季度我国经常账户顺差」（11字，缺关键数字）、「国资委健全央企稳市机制」（11字，缺具体措施）；
+   - 优秀示范（顶满宽度且信息扎实）：「三季度我国经常账户顺差1.93万亿」「国资委将央企回购增持纳入考核」「百度文心智能体平台31日正式停运」「小鹏海外年销破10万明年目标翻倍」「OpenAI发GPT-Ada能造芯片改内核」；
+   - 严禁来源前缀（不要写[36氪]）、严禁引号和末尾标点、严禁省略号。
 2. title（完整精炼标题，15–24 个汉字）：
    - 用于眼镜展开页与插件阅读列表；彻底去除标题党、播客期号（如 Vol.151）、栏目名（如 App+1 |、言短意长丨）；
    - 用平实凝练的新闻语言完整交代主体与事件；不加任何来源前缀（不要写[36氪]或【虎嗅】等），结尾不要加句号。
@@ -1203,7 +1210,7 @@ def main() -> int:
     widget = build_widget_payload(source_map, hour_slot=now.hour)
 
     payload = {
-        "version": 5,
+        "version": 6,
         "updatedAt": updated_at,
         "updatedTime": hhmm,
         "ai": ai_stats,
