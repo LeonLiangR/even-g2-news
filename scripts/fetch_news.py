@@ -724,7 +724,7 @@ def detect_ai_providers() -> list[dict[str, Any]]:
             "name": "deepseek",
             "key": deepseek_key,
             "endpoint": "https://api.deepseek.com/chat/completions",
-            "models": ["deepseek-chat"],
+            "models": ["deepseek-flash", "deepseek-chat"],
             "batch_size": 9,
             "delay_sec": 1.0,
         })
