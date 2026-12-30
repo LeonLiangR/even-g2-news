@@ -21,9 +21,9 @@
         .then(d => {
           document.getElementById('preview').textContent =
             '更新时间：' + d.updatedAt + '\n\n' +
-            '=== 卡片视图 (5条单行 AI 精炼标题 · 7大中文深度源轮换) ===\n' +
-            [d.widget.card1, d.widget.card2, d.widget.card3, d.widget.card4, d.widget.card5].filter(Boolean).join('\n') +
-            '\n\n=== 展开视图 (4条完整标题 + 一句话看点) ===\n' +
+            '=== 卡片视图 (4条两行高密度快讯摘要 · 336px) ===\n' +
+            [d.widget.card1, d.widget.card2, d.widget.card3, d.widget.card4].join('\n\n') +
+            '\n\n=== 展开视图 (4条两行深度正文摘要 · 556px) ===\n' +
             [d.widget.exp1, d.widget.exp2, d.widget.exp3, d.widget.exp4].join('\n\n');
         })
         .catch(e => {

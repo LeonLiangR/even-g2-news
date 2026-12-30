@@ -53,8 +53,8 @@ USER_AGENT = (
 )
 
 # G2 display metrics for Widget (fixed 20px font, 28px line height)
-CARD_INNER_PX = 332      # 352px card (x=8, w=336) minus 4px anti-wrap cushion
-EXPANDED_INNER_PX = 548  # 576px expanded minus margins
+CARD_INNER_PX = 326      # 352px card (x=8, w=336) minus 10px per-line wrap cushion
+EXPANDED_INNER_PX = 544  # 576px expanded (x=10, w=556) minus 12px per-line wrap cushion
 MAX_WIDGET_LIVE_BYTES = 500
 MAX_RAW_BODY_FOR_AI = 1500  # Rich article body excerpt for full-article AI synthesis
 
@@ -208,25 +208,42 @@ def truncate_px(text: str, max_px: float, ellipsis: str = "…") -> str:
     return "".join(out).rstrip(" ，、；：,.。！!？? ") + ellipsis
 
 
+def count_wrapped_lines(text: str, line_px: float) -> int:
+    """Simulate G2 firmware line wrapping (CJK breaks anywhere; ASCII runs stay atomic)."""
+    if not text:
+        return 1
+    tokens = re.findall(r"[A-Za-z0-9._/%+-]+|.", text)
+    lines = 1
+    cur = 0.0
+    for tok in tokens:
+        w = sum(char_px_width(c) for c in tok)
+        if cur > 0 and cur + w > line_px:
+            lines += 1
+            cur = w
+        else:
+            cur += w
+    return lines
+
+
 def fit_multiline(text: str, max_px: float, max_lines: int) -> str:
     text = clean_text(text)
     if not text:
         return ""
-    safe_line_px = max_px - 14.0
-    total_budget = safe_line_px * max_lines
-    if sum(char_px_width(c) for c in text) <= total_budget:
+    if count_wrapped_lines(text, max_px) <= max_lines:
         return text
     ell = "…"
-    budget = total_budget - char_px_width(ell)
-    acc = 0.0
-    out: list[str] = []
-    for ch in text:
-        w = char_px_width(ch)
-        if acc + w > budget:
-            break
-        out.append(ch)
-        acc += w
-    return "".join(out).rstrip(" ，、；：,.。！!？? ") + ell
+    # Binary search longest prefix whose wrapped line count with ellipsis fits max_lines
+    lo, hi = 1, len(text)
+    best = text[:1] + ell
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        cand = text[:mid].rstrip(" ，、；：,.。！!？? ") + ell
+        if count_wrapped_lines(cand, max_px) <= max_lines:
+            best = cand
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
 
 
 def clamp_utf8_bytes(text: str, max_bytes: int = MAX_WIDGET_LIVE_BYTES) -> str:
@@ -682,7 +699,7 @@ def detect_ai_provider() -> dict[str, Any] | None:
             "key": gemini_key,
             "models": models,
             "batch_size": 12,
-            "delay_sec": 4.0,
+            "delay_sec": 4.5,
         }
 
     if zhipu_key:
@@ -760,20 +777,21 @@ def load_ai_cache(root: Path) -> dict[str, dict[str, str]]:
         try:
             raw = http_get(f"{loc}?t={int(time.time())}", timeout=6) if kind == "url" else Path(loc).read_text(encoding="utf-8")
             data = json.loads(raw)
-            if int(data.get("version") or 0) < 6:
+            if int(data.get("version") or 0) < 7:
                 continue
             for it in data.get("items", []):
                 if (
                     it.get("aiSummarized")
                     and it.get("id")
-                    and it.get("cardTitle")
+                    and it.get("cardBrief")
+                    and it.get("expandedBrief")
                     and it.get("title")
                     and it.get("summary")
                 ):
                     cache[it["id"]] = {
-                        "cardTitle": it["cardTitle"],
+                        "cardBrief": it["cardBrief"],
+                        "expandedBrief": it["expandedBrief"],
                         "title": it["title"],
-                        "oneLiner": it.get("oneLiner") or it["summary"],
                         "summary": it["summary"],
                     }
             if cache:
@@ -785,26 +803,25 @@ def load_ai_cache(root: Path) -> dict[str, dict[str, str]]:
 
 AI_SYSTEM_PROMPT = """你是一位服务于智能眼镜（Even G2 单色微显屏）的资深中文深度新闻主编。
 请阅读每篇输入文章的原标题和正文节选，严格用简体中文输出高质量改写结果，只返回合法 JSON 对象：
-{"items": [{"id": "原样返回id", "cardTitle": "...", "title": "...", "oneLiner": "...", "summary": "..."}]}
+{"items": [{"id": "原样返回id", "cardBrief": "...", "expandedBrief": "...", "title": "...", "summary": "..."}]}
 
 写作要求（必须严格遵守）：
-1. cardTitle（看板单行高密度标题，目标 14–15 个汉字，严禁少于 13 字、视觉宽度不超过 15.2 个汉字）：
-   - 专门用于智能眼镜 336px 宽单行显示框（前面会加一个「• 」），**必须尽量顶满 14–15 个汉字的宽度**，把单行信息密度拉满；
-   - 严禁写 10–12 字的空泛概括！务必塞入「具体主体 + 关键动作 + 核心数字/时间/具体举措/结果」；
-   - 含阿拉伯数字或英文时，约 2 个半角数字/字母算 1 个汉字宽（总字符可到 16–17 字符，只要等效宽度在 14–15.2 个汉字之间即可）；
-   - 反面教材（太短太虚）：「三季度我国经常账户顺差」（11字，缺关键数字）、「国资委健全央企稳市机制」（11字，缺具体措施）；
-   - 优秀示范（顶满宽度且信息扎实）：「三季度我国经常账户顺差1.93万亿」「国资委将央企回购增持纳入考核」「百度文心智能体平台31日正式停运」「小鹏海外年销破10万明年目标翻倍」「OpenAI发GPT-Ada能造芯片改内核」；
-   - 严禁来源前缀（不要写[36氪]）、严禁引号和末尾标点、严禁省略号。
-2. title（完整精炼标题，15–24 个汉字）：
-   - 用于眼镜展开页与插件阅读列表；彻底去除标题党、播客期号（如 Vol.151）、栏目名（如 App+1 |、言短意长丨）；
-   - 用平实凝练的新闻语言完整交代主体与事件；不加任何来源前缀（不要写[36氪]或【虎嗅】等），结尾不要加句号。
-3. oneLiner（一句话核心看点，20–26 个汉字）：
-   - 用一句话点破文章最重要的结论、数据或核心判断，供眼镜看板展开页单行展示；
-   - 不要重复标题字面内容。
-4. summary（精炼深度摘要，105–145 个汉字）：
-   - 跳过文章开头的闲聊、铺垫和人物寒暄，直接提炼整篇报道的「核心事件/观点 + 关键事实与数据 + 背后的趋势或意义」；
-   - 必须以完整中文句号收尾，不要用列表符号或换行，写成一个流畅自然的高密度段落；
-   - 不使用任何 Emoji，只基于原文事实，严禁编造原文没有的数据。"""
+1. cardBrief（看板首页 2 行核心快讯摘要，严格 26–30 个汉字）：
+   - 用于眼镜首页 336px × 2 行卡片框（前面带「• 」），**绝对不要写成空洞标题**，而是写成一条信息饱满、扫一眼就懂的 2 行微快讯；
+   - 必须直接包含「具体主体 + 核心动作 + 关键数字/时间/结果」，尽量顶满 27–30 汉字宽（含阿拉伯数字或英文时约 2 个半角字符算 1 汉字宽，总字符可达 31–33 字符）；
+   - 优秀示范：「国资委推进央企稳市，累计增持回购超700亿并纳入业绩考核加分」「OpenAI推出企业模型GPT-Ada，可自研芯片并缩减72%硬件开销」「百万开发者的百度文心智能体平台12月31日停运并入百度一镜」；
+   - 不加来源前缀（不要写[36氪]），不要换行、不要省略号，结尾不加句号。
+2. expandedBrief（看板点开后 2 行深度正文摘要，严格 46–52 个汉字）：
+   - 用于点开后的 556px × 2 行宽屏框（前面带「• 」），屏幕比首页宽 65%，**信息量必须明显比 cardBrief 更充实**；
+   - 在首页核心事实基础上，补充更多「具体数据细节 + 背景原因 + 行业影响或后续动向」，写成一段自然流畅、刚好顶满两行的精华正文摘要（48–52 汉字宽，含数字/英文可达 54–56 字符）；
+   - 优秀示范：「国资委推进央企常态化稳市机制，2024年以来累计增持超400亿、回购近300亿，下一步将用足专项贷并落实容错免责」；
+   - 不要换行、不要加来源前缀、不要用省略号，结尾收在完整句意（不加末尾句号）。
+3. title（插件列表标题，15–24 个汉字）：
+   - 用于插件阅读器列表与详情页标题；彻底去除标题党、播客期号（如 Vol.151）、栏目名（如 App+1 |）；
+   - 平实凝练直击核心事件，不加任何来源前缀，结尾不加句号。
+4. summary（插件详情一屏深度摘要，105–145 个汉字）：
+   - 跳过文章开头寒暄与铺垫，提炼整篇报道的「核心事件/观点 + 关键事实与数据 + 背后的趋势或意义」；
+   - 必须以完整中文句号收尾，不要用列表符号或换行，严禁编造原文没有的数据，不使用任何 Emoji。"""
 
 
 def parse_ai_json_items(content: str) -> dict[str, dict[str, str]]:
@@ -830,19 +847,22 @@ def parse_ai_json_items(content: str) -> dict[str, dict[str, str]]:
         eid = str(entry.get("id") or "").strip()
         t = clean_text(str(entry.get("title") or "")).rstrip("。.!?！？ ")
         t = re.sub(r"^(?:【[^】]{1,10}】|\[[^\]]{1,10}\])\s*", "", t).strip()
-        ct = clean_text(str(entry.get("cardTitle") or "")).rstrip("。.!?！？… ")
-        ct = re.sub(r"^(?:【[^】]{1,10}】|\[[^\]]{1,10}\])\s*", "", ct).strip()
-        if len(ct) < 5:
-            ct = truncate_px(t, CARD_INNER_PX - 22)
-        ol = clean_text(str(entry.get("oneLiner") or ""))
+        cb = clean_text(str(entry.get("cardBrief") or "")).rstrip("。.!?！？… ")
+        cb = re.sub(r"^(?:【[^】]{1,10}】|\[[^\]]{1,10}\])\s*", "", cb).strip()
+        eb = clean_text(str(entry.get("expandedBrief") or "")).rstrip("。.!?！？… ")
+        eb = re.sub(r"^(?:【[^】]{1,10}】|\[[^\]]{1,10}\])\s*", "", eb).strip()
         sm = clean_text(str(entry.get("summary") or ""))
         if len(sm) > 185:
             sm = smart_sentence_clip(sm, 100, 170)
+        if len(cb) < 12:
+            cb = fit_multiline(sm or t, CARD_INNER_PX - 20, 2).rstrip("…")
+        if len(eb) < 20:
+            eb = fit_multiline(sm or cb, EXPANDED_INNER_PX - 20, 2).rstrip("…")
         if eid and len(t) >= 6 and len(sm) >= 35:
             out[eid] = {
-                "cardTitle": ct,
+                "cardBrief": cb,
+                "expandedBrief": eb,
                 "title": t,
-                "oneLiner": ol if len(ol) >= 10 else truncate_px(sm, EXPANDED_INNER_PX - 22),
                 "summary": sm,
             }
     return out
@@ -909,8 +929,8 @@ def call_gemini_batch(
                     err_body = e.read().decode("utf-8", errors="ignore")[:220]
                 except Exception:
                     pass
-                if e.code == 429 and attempt == 0:
-                    time.sleep(8)
+                if e.code == 429 and attempt == 0 and "lite" in model_name:
+                    time.sleep(6)
                     continue
                 errs.append(f"{model_name} HTTP {e.code}: {err_body}")
                 if e.code in (401, 403):
@@ -918,6 +938,9 @@ def call_gemini_batch(
                     return {}, None, True
                 break
             except Exception as e:
+                if attempt == 0 and "lite" in model_name:
+                    time.sleep(3)
+                    continue
                 errs.append(f"{model_name}: {type(e).__name__}: {e}")
                 break
 
@@ -1003,9 +1026,9 @@ def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, A
     for it in items:
         cached = cache.get(it["id"])
         if cached:
-            it["cardTitle"] = cached["cardTitle"]
+            it["cardBrief"] = cached["cardBrief"]
+            it["expandedBrief"] = cached["expandedBrief"]
             it["title"] = cached["title"]
-            it["oneLiner"] = cached["oneLiner"]
             it["summary"] = cached["summary"]
             it["aiSummarized"] = True
             reused += 1
@@ -1027,9 +1050,9 @@ def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, A
             for it in batch:
                 rewritten = ai_map.get(it["id"])
                 if rewritten:
-                    it["cardTitle"] = rewritten["cardTitle"]
+                    it["cardBrief"] = rewritten["cardBrief"]
+                    it["expandedBrief"] = rewritten["expandedBrief"]
                     it["title"] = rewritten["title"]
-                    it["oneLiner"] = rewritten["oneLiner"]
                     it["summary"] = rewritten["summary"]
                     it["aiSummarized"] = True
                     generated += 1
@@ -1049,7 +1072,7 @@ def enrich_items_with_ai(items: list[dict[str, Any]], root: Path) -> dict[str, A
 
 
 # =============================================================================
-# Deduplication & 5-Slot Card + 4-Slot Expanded Selection Across 7 Deep Sources
+# Deduplication & 4-Slot Two-Tier Summary Selection Across 7 Deep Sources
 # =============================================================================
 
 def title_similarity(a: str, b: str) -> float:
@@ -1075,7 +1098,7 @@ def pick_best_widget_item(items: list[dict[str, Any]], exclude_titles: set[str])
         if not any(title_similarity(it["title"], t) >= 0.6 for t in exclude_titles)
     ]
     for it in filtered:
-        if it.get("aiSummarized") and len(it.get("cardTitle") or it["title"]) >= 8:
+        if it.get("aiSummarized") and len(it.get("cardBrief") or "") >= 18:
             return it
     for it in filtered:
         t_clean = re.sub(r"[。！？.!?…\s]+$", "", it["title"])
@@ -1093,10 +1116,9 @@ def build_widget_payload(
         ["geekpark", "36kr"] if hour_slot % 2 == 0 else ["36kr", "geekpark"],
         ["ft", "thepaper"] if hour_slot % 2 == 0 else ["thepaper", "ft"],
         ["huxiu", "sspai"] if hour_slot % 2 == 0 else ["sspai", "huxiu"],
-        ["thepaper", "ft", "36kr", "geekpark"] if hour_slot % 2 == 0 else ["ft", "thepaper", "geekpark", "36kr"],
-        ["sspai", "gcores", "huxiu", "36kr", "geekpark", "thepaper", "ft"]
+        ["thepaper", "gcores", "sspai", "ft", "36kr", "geekpark", "huxiu"]
         if hour_slot % 2 == 0
-        else ["gcores", "huxiu", "sspai", "36kr", "geekpark", "thepaper", "ft"],
+        else ["gcores", "ft", "huxiu", "sspai", "thepaper", "geekpark", "36kr"],
     ]
 
     picked: list[dict[str, Any] | None] = []
@@ -1124,30 +1146,29 @@ def build_widget_payload(
                 picked[i] = cand
                 used_titles.add(cand["title"])
 
-    def fmt_card_one_line(idx: int, fallback: str) -> str:
-        it = picked[idx] if idx < len(picked) else None
-        raw = (it.get("cardTitle") or it["title"]) if it else fallback
-        return clamp_utf8_bytes(truncate_px(f"• {raw}", CARD_INNER_PX))
-
-    def fmt_exp_two_lines(idx: int, fallback: str) -> str:
+    def fmt_card_brief(idx: int, fallback: str) -> str:
         it = picked[idx] if idx < len(picked) else None
         if not it:
-            return f"• {fallback}\n  暂无摘要"
-        line1 = truncate_px(f"• {it['title']}", EXPANDED_INNER_PX - 8)
-        sub_txt = it.get("oneLiner") or it["summary"]
-        line2 = "  " + truncate_px(sub_txt, EXPANDED_INNER_PX - 22)
-        return clamp_utf8_bytes(f"{line1}\n{line2}")
+            return f"• {fallback}"
+        raw = it.get("cardBrief") or it["summary"] or it["title"]
+        return clamp_utf8_bytes(fit_multiline(f"• {raw}", CARD_INNER_PX, 2))
+
+    def fmt_exp_brief(idx: int, fallback: str) -> str:
+        it = picked[idx] if idx < len(picked) else None
+        if not it:
+            return f"• {fallback}"
+        raw = it.get("expandedBrief") or it["summary"] or it["title"]
+        return clamp_utf8_bytes(fit_multiline(f"• {raw}", EXPANDED_INNER_PX, 2))
 
     return {
-        "card1": fmt_card_one_line(0, "暂无科技深度内容"),
-        "card2": fmt_card_one_line(1, "暂无政经深度内容"),
-        "card3": fmt_card_one_line(2, "暂无商业产品内容"),
-        "card4": fmt_card_one_line(3, "暂无深度报道内容"),
-        "card5": fmt_card_one_line(4, "暂无专题精选内容"),
-        "exp1": fmt_exp_two_lines(0, "暂无科技深度内容"),
-        "exp2": fmt_exp_two_lines(1, "暂无政经深度内容"),
-        "exp3": fmt_exp_two_lines(2, "暂无商业产品内容"),
-        "exp4": fmt_exp_two_lines(3, "暂无深度报道内容"),
+        "card1": fmt_card_brief(0, "暂无科技深度摘要"),
+        "card2": fmt_card_brief(1, "暂无政经深度摘要"),
+        "card3": fmt_card_brief(2, "暂无商业产品摘要"),
+        "card4": fmt_card_brief(3, "暂无专题精选摘要"),
+        "exp1": fmt_exp_brief(0, "暂无科技深度正文摘要"),
+        "exp2": fmt_exp_brief(1, "暂无政经深度正文摘要"),
+        "exp3": fmt_exp_brief(2, "暂无商业产品正文摘要"),
+        "exp4": fmt_exp_brief(3, "暂无专题精选正文摘要"),
     }
 
 
@@ -1210,7 +1231,7 @@ def main() -> int:
     widget = build_widget_payload(source_map, hour_slot=now.hour)
 
     payload = {
-        "version": 6,
+        "version": 7,
         "updatedAt": updated_at,
         "updatedTime": hhmm,
         "ai": ai_stats,
@@ -1238,8 +1259,8 @@ def main() -> int:
     print(f"Generated news.json ({size_bytes} bytes, {len(payload['items'])} items) at {updated_at}")
     print("AI stats:", json.dumps(ai_stats, ensure_ascii=False))
     print("Sources:", json.dumps(source_status, ensure_ascii=False))
-    print("\n--- G2 Card Preview ---")
-    for k in ("card1", "card2", "card3", "card4", "card5"):
+    print("\n--- G2 Card Preview (4x2-line briefs) ---")
+    for k in ("card1", "card2", "card3", "card4"):
         print(f"  [{k}]: {widget[k]}")
     print("\n--- G2 Expanded Preview ---")
     for k in ("exp1", "exp2", "exp3", "exp4"):

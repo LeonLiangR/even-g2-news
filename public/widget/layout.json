@@ -1,50 +1,41 @@
 {
   "card": {
-    "containerTotalNum": 5,
+    "containerTotalNum": 4,
     "textObject": [
       {
         "containerID": 1,
         "containerName": "card_1",
         "xPosition": 8,
-        "yPosition": 14,
+        "yPosition": 4,
         "width": 336,
-        "height": 28,
+        "height": 56,
         "content": ""
       },
       {
         "containerID": 2,
         "containerName": "card_2",
         "xPosition": 8,
-        "yPosition": 72,
+        "yPosition": 78,
         "width": 336,
-        "height": 28,
+        "height": 56,
         "content": ""
       },
       {
         "containerID": 3,
         "containerName": "card_3",
         "xPosition": 8,
-        "yPosition": 130,
+        "yPosition": 152,
         "width": 336,
-        "height": 28,
+        "height": 56,
         "content": ""
       },
       {
         "containerID": 4,
         "containerName": "card_4",
         "xPosition": 8,
-        "yPosition": 188,
+        "yPosition": 226,
         "width": 336,
-        "height": 28,
-        "content": ""
-      },
-      {
-        "containerID": 5,
-        "containerName": "card_5",
-        "xPosition": 8,
-        "yPosition": 246,
-        "width": 336,
-        "height": 28,
+        "height": 56,
         "content": ""
       }
     ],
@@ -56,36 +47,36 @@
       {
         "containerID": 1,
         "containerName": "exp_1",
-        "xPosition": 12,
+        "xPosition": 10,
         "yPosition": 2,
-        "width": 552,
+        "width": 556,
         "height": 56,
         "content": ""
       },
       {
         "containerID": 2,
         "containerName": "exp_2",
-        "xPosition": 12,
+        "xPosition": 10,
         "yPosition": 78,
-        "width": 552,
+        "width": 556,
         "height": 56,
         "content": ""
       },
       {
         "containerID": 3,
         "containerName": "exp_3",
-        "xPosition": 12,
+        "xPosition": 10,
         "yPosition": 154,
-        "width": 552,
+        "width": 556,
         "height": 56,
         "content": ""
       },
       {
         "containerID": 4,
         "containerName": "exp_4",
-        "xPosition": 12,
+        "xPosition": 10,
         "yPosition": 230,
-        "width": 552,
+        "width": 556,
         "height": 56,
         "content": ""
       }

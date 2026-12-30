@@ -66,7 +66,6 @@ export class PhoneUI {
           <div class="lens-item">${escapeHtml(w.card2)}</div>
           <div class="lens-item">${escapeHtml(w.card3)}</div>
           <div class="lens-item">${escapeHtml(w.card4)}</div>
-          ${w.card5 ? `<div class="lens-item">${escapeHtml(w.card5)}</div>` : ''}
         </div>
       `
       : '<div class="lens lens-card"><div class="lens-empty">SYNCING FEED...</div></div>'
