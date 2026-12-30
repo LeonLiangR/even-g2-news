@@ -11,7 +11,7 @@ import {
   type EvenHubEvent,
 } from '@evenrealities/even_hub_sdk'
 import { measureTextWrap, pxTruncate } from '@evenrealities/pretext'
-import { CATEGORIES, MENU_REFRESH_ID, categoryShortTag } from './config'
+import { CATEGORIES, MENU_REFRESH_ID } from './config'
 import type { CategoryKey, NewsFeedPayload, NewsItem } from './types'
 
 type ReaderScreen = 'list' | 'detail'
@@ -372,11 +372,7 @@ export class G2NewsReader {
 
     const itemNames: string[] = [switchRow]
     for (const item of items) {
-      const prefix =
-        this.category === 'all'
-          ? `[${categoryShortTag(item.category)}] `
-          : `[${item.badge || item.source}] `
-      const truncated = pxTruncate(`${prefix}${item.title}`, 540).slice(0, 62)
+      const truncated = pxTruncate(item.title, 540).slice(0, 62)
       itemNames.push(truncated)
     }
 

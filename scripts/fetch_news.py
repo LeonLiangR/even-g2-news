@@ -663,33 +663,29 @@ def build_widget_payload(
         extra_candidates[0] if extra_candidates else None,
     )
 
-    def fmt_card_line(tag: str, item: dict[str, Any] | None, fallback: str) -> str:
+    def fmt_card_line(item: dict[str, Any] | None, fallback: str) -> str:
         if not item:
-            return f"[{tag}] {fallback}"
-        txt = fit_multiline(f"[{tag}] {item['title']}", CARD_INNER_PX, 2)
+            return fallback
+        txt = fit_multiline(item["title"], CARD_INNER_PX, 2)
         return clamp_utf8_bytes(txt)
 
-    def fmt_exp_block(tag: str, item: dict[str, Any] | None, fallback: str) -> str:
+    def fmt_exp_block(item: dict[str, Any] | None, fallback: str) -> str:
         if not item:
-            return f"[{tag}] {fallback}\n暂无摘要"
-        line1 = truncate_px(f"[{tag}·{item['source']}] {item['title']}", EXPANDED_INNER_PX)
+            return f"{fallback}\n暂无摘要"
+        line1 = truncate_px(item["title"], EXPANDED_INNER_PX)
         body = fit_multiline(item["summary"], EXPANDED_INNER_PX, 2)
         return clamp_utf8_bytes(f"{line1}\n{body}")
 
-    extra_tag = "热"
-    if extra_item:
-        extra_tag = {"tech": "科", "finance": "金", "sports": "体"}.get(extra_item["category"], "热")
-
     return {
         "cardHeader": clamp_utf8_bytes(truncate_px(f"头条快讯 · {hhmm}", CARD_INNER_PX)),
-        "cardTech": fmt_card_line("科", top_tech, "暂无36氪热点"),
-        "cardFinance": fmt_card_line("金", top_fin, "暂无重要财经快讯"),
-        "cardSports": fmt_card_line("体", top_sport, "暂无体育头条"),
-        "cardExtra": fmt_card_line(extra_tag, extra_item, "更多热点请在App内查看"),
-        "expHeader": clamp_utf8_bytes(truncate_px(f"头条摘要 · 科技 / 金融 / 体育 · {hhmm}", EXPANDED_INNER_PX)),
-        "expTech": fmt_exp_block("科", top_tech, "暂无36氪热点"),
-        "expFinance": fmt_exp_block("金", top_fin, "暂无重要财经快讯"),
-        "expSports": fmt_exp_block("体", top_sport, "暂无体育头条"),
+        "cardTech": fmt_card_line(top_tech, "暂无科技热点"),
+        "cardFinance": fmt_card_line(top_fin, "暂无重要财经快讯"),
+        "cardSports": fmt_card_line(top_sport, "暂无体育头条"),
+        "cardExtra": fmt_card_line(extra_item, "更多热点请在App内查看"),
+        "expHeader": clamp_utf8_bytes(truncate_px(f"头条摘要 · {hhmm}", EXPANDED_INNER_PX)),
+        "expTech": fmt_exp_block(top_tech, "暂无科技热点"),
+        "expFinance": fmt_exp_block(top_fin, "暂无重要财经快讯"),
+        "expSports": fmt_exp_block(top_sport, "暂无体育头条"),
     }
 
 
