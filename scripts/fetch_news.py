@@ -231,9 +231,32 @@ def fit_multiline(text: str, max_px: float, max_lines: int) -> str:
         return ""
     if count_wrapped_lines(text, max_px) <= max_lines:
         return text
-    ell = "…"
-    # Binary search longest prefix whose wrapped line count with ellipsis fits max_lines
+
+    # Binary search longest prefix that fits max_lines WITHOUT ellipsis
     lo, hi = 1, len(text)
+    max_fit = 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if count_wrapped_lines(text[:mid], max_px) <= max_lines:
+            max_fit = mid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+
+    # Prefer ending cleanly at a sentence/clause boundary in the last 38% (no ugly mid-word …)
+    window = text[:max_fit]
+    min_keep = int(max_fit * 0.62)
+    for pat in (r"[。！？!?]", r"[，；：,;]"):
+        matches = list(re.finditer(pat, window))
+        for m in reversed(matches):
+            if m.start() >= min_keep:
+                trimmed = window[: m.start()].rstrip(" ，、；：,.。！!？? ")
+                if trimmed and count_wrapped_lines(trimmed, max_px) <= max_lines:
+                    return trimmed
+
+    # Fallback: clean ellipsis cut if no natural clause boundary exists
+    ell = "…"
+    lo, hi = 1, max_fit
     best = text[:1] + ell
     while lo <= hi:
         mid = (lo + hi) // 2
@@ -724,7 +747,7 @@ def detect_ai_providers() -> list[dict[str, Any]]:
             "name": "deepseek",
             "key": deepseek_key,
             "endpoint": "https://api.deepseek.com/chat/completions",
-            "models": ["deepseek-flash", "deepseek-chat"],
+            "models": ["deepseek-chat", "deepseek-flash"],
             "batch_size": 9,
             "delay_sec": 1.0,
         })
@@ -826,14 +849,14 @@ AI_SYSTEM_PROMPT = """你是一位服务于智能眼镜（Even G2 单色微显�
 {"items": [{"id": "原样返回id", "cardBrief": "...", "expandedBrief": "...", "title": "...", "summary": "..."}]}
 
 写作要求（必须严格遵守）：
-1. cardBrief（看板首页 2 行核心快讯摘要，严格 24–28 个汉字，绝对不能超过 29 字）：
+1. cardBrief（看板首页 2 行核心快讯摘要，严格 22–26 个汉字，严禁超过 27 字）：
    - 用于眼镜首页 336px × 2 行窄框，**不要写成空洞短标题**，而是写成一条直接能看懂核心事实的 2 行微快讯；
    - 必须包含「具体主体 + 核心动作 + 关键数字/时间/结果」，数字尽量用阿拉伯数字（如「5000万」而不是「五千万」）节省宽度、拉满信息量；
-   - 优秀示范（26–28字，刚好两行不截断）：「国资委推进央企稳市，累计增持回购超700亿并纳入考核加分」「OpenAI推企业模型GPT-Ada，可自研芯片并省72%硬件开销」「绿通科技拟斥资5000万至8000万回购股份并全部注销减资」；
+   - 优秀示范（24–26字，两行完整不截断）：「国资委推进央企稳市，累计增持回购超700亿并纳入考核」「OpenAI推企业模型GPT-Ada，可自研芯片省72%开销」「AI芯片热潮下巨头砸535亿抢购ASML的DUV光刻机」；
    - **严禁在开头加圆点•、短横线或序号**（系统会自动加），不加来源前缀，不要换行，结尾不加句号和省略号。
-2. expandedBrief（看板点开后 2 行深度正文摘要，严格 44–50 个汉字，绝对不能超过 52 字）：
+2. expandedBrief（看板点开后 2 行深度正文摘要，严格 40–46 个汉字，严禁超过 48 字）：
    - 用于点开后的 556px × 2 行宽屏框，比 cardBrief **信息更充实、更有来龙去脉**；
-   - 在首页核心事实基础上，补充更多「具体数据细节 + 原因背景 + 行业影响或后续动向」，阿拉伯数字优先，写成一段自然流畅、刚好顶满两行的精华摘要；
+   - 在首页核心事实基础上，补充更多「具体数据细节 + 原因背景 + 行业影响或后续动向」，阿拉伯数字优先，写成一段自然流畅、刚好顶满两行且绝不超行的精华摘要；
    - 优秀示范：「国资委推进央企常态化稳市，2024年以来累计增持超400亿、回购近300亿，下一步用足专项贷并落实容错免责」；
    - **严禁在开头加圆点•、短横线或序号**，不要换行、不要加来源前缀、不要用省略号，结尾收在完整句意（不加末尾句号）。
 3. title（插件列表标题，15–24 个汉字）：
