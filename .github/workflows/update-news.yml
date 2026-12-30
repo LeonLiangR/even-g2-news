@@ -5,6 +5,20 @@ on:
     # Off-peak hourly (:17) to keep Gemini free-tier daily usage comfortably under quota
     - cron: '17 * * * *'
   workflow_dispatch:
+    inputs:
+      force_provider:
+        description: 'Preferred AI provider for this run (auto = Gemini free first -> DeepSeek backup)'
+        type: choice
+        default: auto
+        options:
+          - auto
+          - deepseek
+          - gemini
+          - zhipu
+      force_refresh:
+        description: 'Bypass cached AI summaries and regenerate all items'
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -43,6 +57,8 @@ jobs:
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
           AI_MODEL: ${{ secrets.AI_MODEL }}
+          FORCE_AI_PROVIDER: ${{ inputs.force_provider || 'auto' }}
+          FORCE_AI_REFRESH: ${{ inputs.force_refresh || 'false' }}
           EXISTING_FEED_URL: https://leonliangr.github.io/even-g2-news/news.json
         run: python3 scripts/fetch_news.py
 

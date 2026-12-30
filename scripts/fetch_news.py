@@ -323,42 +323,42 @@ def parse_rss_items(
 
 
 # =============================================================================
-# 1. 36氪 (36kr)
+# 1. 36氪深度文章 (36kr — editorial articles, NOT stock-filing newsflashes)
 # =============================================================================
 
 def fetch_36kr(limit: int = 6) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     try:
-        raw = http_get("https://www.36kr.com/newsflashes", timeout=10)
+        raw = http_get("https://www.36kr.com/information/web_news/latest", timeout=10)
         m = re.search(r"window\.initialState\s*=\s*(\{.*?\})\s*</script>", raw)
         if m:
             state = json.loads(m.group(1))
             item_list = (
-                state.get("newsflashCatalogData", {})
-                .get("data", {})
-                .get("newsflashList", {})
-                .get("data", {})
+                state.get("information", {})
+                .get("informationList", {})
                 .get("itemList", [])
             )
-            if not item_list:
-                nf = re.search(
-                    r'"newsflashList":\{"code":0,"data":\{"itemList":(\[.*?\])(?:,"pageCallback"|\})',
-                    m.group(1),
-                )
-                if nf:
-                    item_list = json.loads(nf.group(1))
-
             for entry in item_list:
+                route = str(entry.get("route") or "")
+                if entry.get("itemType") != 10 or (route and not route.startswith("detail_article")):
+                    continue
                 tm = entry.get("templateMaterial") or {}
                 title = clean_text(tm.get("widgetTitle") or "")
-                content = clean_editorial_summary(tm.get("widgetContent") or "", title)
+                teaser = clean_editorial_summary(tm.get("summary") or "", title)
                 if not title or len(title) < 8:
                     continue
                 pub_ms = tm.get("publishTime") or int(time.time() * 1000)
                 pub_sec = int(pub_ms / 1000) if pub_ms > 1e12 else int(pub_ms)
                 item_id = entry.get("itemId") or tm.get("itemId") or title
-                has_red = bool(tm.get("hasRed"))
-                raw_body = content or title
+                nav = clean_text(tm.get("navName") or "")
+                theme = clean_text(tm.get("themeName") or "")
+                author = clean_text(tm.get("authorName") or "")
+                meta_bits = [b for b in (nav, theme, author) if b]
+                raw_body = teaser if len(teaser) >= 12 else title
+                if teaser and teaser != title and title not in teaser:
+                    raw_body = f"{title}。{teaser}"
+                if meta_bits:
+                    raw_body = f"{raw_body}（{' / '.join(meta_bits)}）"
                 results.append({
                     "id": make_id("36kr", str(item_id)),
                     "category": "36kr",
@@ -367,20 +367,20 @@ def fetch_36kr(limit: int = 6) -> list[dict[str, Any]]:
                     "title": title,
                     "originalTitle": title,
                     "summary": smart_sentence_clip(raw_body),
-                    "oneLiner": truncate_px(raw_body, EXPANDED_INNER_PX - 22),
+                    "oneLiner": truncate_px(teaser or title, EXPANDED_INNER_PX - 22),
                     "aiSummarized": False,
                     "publishedAt": format_time_str(pub_sec),
                     "timestamp": pub_sec,
-                    "url": f"https://www.36kr.com/newsflashes/{item_id}",
+                    "url": f"https://www.36kr.com/p/{item_id}",
                     "_raw_body": raw_body[:MAX_RAW_BODY_FOR_AI],
-                    "_priority": (1 if has_red else 0, len(content) >= 50),
+                    "_has_teaser": 1 if len(teaser) >= 12 else 0,
                 })
     except Exception:
         pass
 
-    results.sort(key=lambda x: (x.get("_priority", (0, False)), x["timestamp"]), reverse=True)
+    results.sort(key=lambda x: (x.get("_has_teaser", 0), x["timestamp"]), reverse=True)
     for r in results:
-        r.pop("_priority", None)
+        r.pop("_has_teaser", None)
     return results[:limit]
 
 
@@ -771,11 +771,19 @@ def detect_ai_providers() -> list[dict[str, Any]]:
     if custom_model and len(chain) == 1 and chain[0]["name"] != "custom":
         chain[0]["models"] = [custom_model]
 
+    forced = os.environ.get("FORCE_AI_PROVIDER", "").strip().lower()
+    if forced and forced != "auto":
+        matched = [p for p in chain if p["name"] == forced]
+        if matched:
+            chain = matched + [p for p in chain if p["name"] != forced]
+
     return chain
 
 
 def load_ai_cache(root: Path) -> dict[str, dict[str, str]]:
     """Load previously AI-summarized articles from live Pages URL or local news.json."""
+    if os.environ.get("FORCE_AI_REFRESH", "").strip().lower() in ("1", "true", "yes"):
+        return {}
     cache: dict[str, dict[str, str]] = {}
     sources: list[tuple[str, str]] = []
     live_url = os.environ.get("EXISTING_FEED_URL", "").strip()
@@ -833,7 +841,8 @@ AI_SYSTEM_PROMPT = """你是一位服务于智能眼镜（Even G2 单色微显�
    - 平实凝练直击核心事件，不加任何来源前缀，结尾不加句号。
 4. summary（插件详情一屏深度摘要，105–145 个汉字）：
    - 跳过文章开头寒暄与铺垫，提炼整篇报道的「核心事件/观点 + 关键事实与数据 + 背后的趋势或意义」；
-   - 必须以完整中文句号收尾，不要用列表符号或换行，严禁编造原文没有的数据，不使用任何 Emoji。"""
+   - 若输入正文较短，仅围绕原文已有信息精炼改写与梳理，绝不凭空编造原文没有的数据（此时字数可自然略短于 105 字）；
+   - 必须以完整中文句号收尾，不要用列表符号或换行，不使用任何 Emoji。"""
 
 
 def parse_ai_json_items(content: str) -> dict[str, dict[str, str]]:
