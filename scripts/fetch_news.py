@@ -679,8 +679,8 @@ def detect_ai_provider() -> dict[str, Any] | None:
             "name": "gemini",
             "key": gemini_key,
             "models": models,
-            "batch_size": 6,
-            "delay_sec": 2.5,
+            "batch_size": 12,
+            "delay_sec": 4.0,
         }
 
     if zhipu_key:
@@ -854,7 +854,7 @@ def call_gemini_batch(
         "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
         "generationConfig": {
             "temperature": 0.2,
-            "maxOutputTokens": 4096,
+            "maxOutputTokens": 8192,
             "responseMimeType": "application/json",
         },
     }

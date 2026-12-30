@@ -2,8 +2,8 @@ name: Update Even G2 News Feed
 
 on:
   schedule:
-    # Off-peak every 30 min (:11, :41) for reliable deep-news updates
-    - cron: '11,41 * * * *'
+    # Off-peak hourly (:17) to keep Gemini free-tier daily usage comfortably under quota
+    - cron: '17 * * * *'
   workflow_dispatch:
   push:
     branches: [main]
