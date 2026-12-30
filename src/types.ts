@@ -1,4 +1,12 @@
-export type CategoryKey = 'all' | '36kr' | 'sspai' | 'huxiu' | 'ft'
+export type CategoryKey =
+  | 'all'
+  | '36kr'
+  | 'sspai'
+  | 'huxiu'
+  | 'ft'
+  | 'thepaper'
+  | 'geekpark'
+  | 'gcores'
 
 export interface NewsItem {
   id: string

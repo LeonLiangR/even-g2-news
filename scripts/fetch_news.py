@@ -2,11 +2,14 @@
 """
 Even G2 Curated Chinese Deep-News Fetcher (Zero Third-Party Dependencies)
 
-Sources (4 high-signal editorial outlets, 1-to-1 mapped to G2 4-slot widget):
-  - 36氪 (36kr): 重点深度快讯与全站热榜
-  - 少数派 (sspai): 官方 RSS + API，数码效率与产品深度
-  - 虎嗅 (huxiu): 官方 RSS，商业科技与社会深度长文
-  - FT中文网 (ft): 英国金融时报中文版官方 RSS，全球宏观与商业深度
+7 high-signal Chinese editorial outlets:
+  - 36氪 (36kr): 科技创投与重点快讯
+  - 少数派 (sspai): 数码效率与产品深度
+  - 虎嗅 (huxiu): 商业科技与社会深度长文
+  - FT中文网 (ft): 全球宏观经济与国际商业深度
+  - 澎湃新闻 (thepaper): 国内时政、经济与社会深度热榜
+  - 极客公园 (geekpark): AI 前沿与产品人物深度
+  - 机核 (gcores): 游戏、科幻与流行文化专题
 """
 
 from __future__ import annotations
@@ -69,7 +72,7 @@ def clean_text(text: str) -> str:
         return ""
     s = html.unescape(text)
     s = re.sub(r"<[^>]+>", " ", s)
-    # Strip emojis that can render as missing glyphs on monochrome G2 firmware
+    # Strip emojis that can render as tofu boxes on monochrome G2 firmware
     s = re.sub(r"[\U00010000-\U0010FFFF\u2600-\u27BF\uFE0F]", "", s)
     s = s.replace("\u200b", "").replace("\ufeff", "").replace("\xa0", " ")
     s = re.sub(r"\s+", " ", s).strip()
@@ -77,11 +80,10 @@ def clean_text(text: str) -> str:
 
 
 def clean_editorial_summary(summary: str, title: str) -> str:
-    """Strip common Chinese media boilerplate (WeChat attribution, headers, trailing CTA)."""
+    """Strip common Chinese media / podcast boilerplate so summaries start with substance."""
     s = clean_text(summary)
     t = clean_text(title)
 
-    # Remove duplicated 【title】 prefix
     m = re.match(r"^【([^】]{4,80})】\s*", s)
     if m:
         bracket_txt = m.group(1).strip()
@@ -90,7 +92,6 @@ def clean_editorial_summary(summary: str, title: str) -> str:
             if len(rest) >= 12:
                 s = rest
 
-    # Strip Huxiu / WeChat attribution boilerplate at the start of RSS descriptions
     boilerplate_patterns = [
         r"^本文来自微信公众号[：:]\s*[^，。,\s]{1,30}(?:\s*（[^）]{1,30}）)?[，,\s]*",
         r"^作者[：:]\s*[^，。,\s]{1,24}[，,\s]*",
@@ -100,9 +101,12 @@ def clean_editorial_summary(summary: str, title: str) -> str:
         r"^题图来自[：:]\s*[^，。,\s]{1,30}[，。,\s]*",
         r"^头图来自[：:]\s*[^，。,\s]{1,30}[，。,\s]*",
         r"^原文标题[：:]\s*《[^》]{1,60}》[，。,\s]*",
+        r"^嘉宾[：:]\s*[^，。,\s]{1,30}(?:[、,，/]\s*[^，。,\s]{1,20})*\s*",
+        r"^主播[：:]\s*[^，。,\s]{1,30}(?:[、,，/]\s*[^，。,\s]{1,20})*\s*",
+        r"^(?:封面|剪辑|后期|封面/剪辑/后期|剪辑/后期)[：:]\s*[^\s]{1,24}\s*",
         r"^36氪获悉[，,：:]\s*",
     ]
-    for _ in range(4):
+    for _ in range(5):
         changed = False
         for pat in boilerplate_patterns:
             ns = re.sub(pat, "", s).strip()
@@ -112,7 +116,6 @@ def clean_editorial_summary(summary: str, title: str) -> str:
         if not changed:
             break
 
-    # Strip trailing read-more CTAs
     s = re.sub(r"\s*(查看全文|阅读全文|点击查看原文|点击阅读原文)\s*>?$", "", s).strip()
     return s
 
@@ -156,7 +159,6 @@ def truncate_px(text: str, max_px: float, ellipsis: str = "…") -> str:
 
 
 def fit_multiline(text: str, max_px: float, max_lines: int) -> str:
-    """Truncate text so G2 native wrapping fits cleanly within max_lines without double-wrapping."""
     text = clean_text(text)
     if not text:
         return ""
@@ -218,7 +220,7 @@ def parse_rss_items(
     category: str,
     source: str,
     source_code: str,
-    limit: int = 8,
+    limit: int = 6,
 ) -> list[dict[str, Any]]:
     root = ET.fromstring(xml_text.strip().lstrip("\ufeff"))
     nodes = root.findall(".//item")
@@ -253,10 +255,8 @@ def parse_rss_items(
 # 1. 36氪 (36kr)
 # =============================================================================
 
-def fetch_36kr(limit: int = 8) -> list[dict[str, Any]]:
+def fetch_36kr(limit: int = 6) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
-
-    # 1a. 36氪快讯 (rich summaries + hasRed priority)
     try:
         raw = http_get("https://www.36kr.com/newsflashes", timeout=10)
         m = re.search(r"window\.initialState\s*=\s*(\{.*?\})\s*</script>", raw)
@@ -302,7 +302,6 @@ def fetch_36kr(limit: int = 8) -> list[dict[str, Any]]:
     except Exception:
         pass
 
-    # 1b. Supplement with 36氪热榜 if flashes returned few items
     if len(results) < 4:
         try:
             payload = {
@@ -355,8 +354,7 @@ def fetch_36kr(limit: int = 8) -> list[dict[str, Any]]:
 # 2. 少数派 (sspai)
 # =============================================================================
 
-def fetch_sspai(limit: int = 8) -> list[dict[str, Any]]:
-    # Primary: official RSS
+def fetch_sspai(limit: int = 6) -> list[dict[str, Any]]:
     try:
         xml_txt = http_get("https://sspai.com/feed", timeout=10)
         items = parse_rss_items(
@@ -371,9 +369,8 @@ def fetch_sspai(limit: int = 8) -> list[dict[str, Any]]:
     except Exception:
         pass
 
-    # Fallback: sspai JSON API
     raw = http_get(
-        "https://sspai.com/api/v1/article/index/page/get?limit=12&offset=0&created_at=0",
+        "https://sspai.com/api/v1/article/index/page/get?limit=10&offset=0&created_at=0",
         timeout=10,
     )
     data = json.loads(raw).get("data", [])
@@ -405,7 +402,7 @@ def fetch_sspai(limit: int = 8) -> list[dict[str, Any]]:
 # 3. 虎嗅 (huxiu)
 # =============================================================================
 
-def fetch_huxiu(limit: int = 8) -> list[dict[str, Any]]:
+def fetch_huxiu(limit: int = 6) -> list[dict[str, Any]]:
     xml_txt = http_get("https://www.huxiu.com/rss/0.xml", timeout=10)
     return parse_rss_items(
         xml_txt,
@@ -420,7 +417,7 @@ def fetch_huxiu(limit: int = 8) -> list[dict[str, Any]]:
 # 4. FT中文网 (ft)
 # =============================================================================
 
-def fetch_ftchinese(limit: int = 8) -> list[dict[str, Any]]:
+def fetch_ftchinese(limit: int = 6) -> list[dict[str, Any]]:
     for url in ("https://www.ftchinese.com/rss/feed", "https://www.ftchinese.com/rss/news"):
         try:
             xml_txt = http_get(url, timeout=10)
@@ -439,7 +436,112 @@ def fetch_ftchinese(limit: int = 8) -> list[dict[str, Any]]:
 
 
 # =============================================================================
-# Deduplication & 4-Slot Widget Formatting
+# 5. 澎湃新闻 (thepaper)
+# =============================================================================
+
+def fetch_thepaper_detail_summary(cont_id: str) -> str:
+    try:
+        html_doc = http_get(f"https://www.thepaper.cn/newsDetail_forward_{cont_id}", timeout=8)
+        m = re.search(r'<meta name="description" content="([^"]+)"', html_doc)
+        if m:
+            txt = clean_editorial_summary(m.group(1), "")
+            if len(txt) >= 16:
+                return txt[:320]
+        return ""
+    except Exception:
+        return ""
+
+
+def fetch_thepaper(limit: int = 6) -> list[dict[str, Any]]:
+    raw = http_get("https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar", timeout=10)
+    data = json.loads(raw)
+    hot_news = data.get("data", {}).get("hotNews", [])
+    selected = [x for x in hot_news if x.get("name") and x.get("contId")][:limit]
+
+    summaries: dict[int, str] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        futs = {
+            pool.submit(fetch_thepaper_detail_summary, str(entry["contId"])): idx
+            for idx, entry in enumerate(selected)
+        }
+        for fut, idx in futs.items():
+            try:
+                summaries[idx] = fut.result()
+            except Exception:
+                summaries[idx] = ""
+
+    results: list[dict[str, Any]] = []
+    now_ts = int(time.time())
+    for idx, entry in enumerate(selected):
+        title = clean_text(entry.get("name") or "")
+        cont_id = str(entry.get("contId"))
+        pub_long = entry.get("pubTimeLong")
+        ts = int(pub_long / 1000) if isinstance(pub_long, (int, float)) and pub_long > 1e12 else (now_ts - idx * 60)
+        summary = summaries.get(idx) or title
+        results.append({
+            "id": make_id("thepaper", cont_id),
+            "category": "thepaper",
+            "source": "澎湃新闻",
+            "sourceCode": "PAPER",
+            "title": title,
+            "summary": summary[:320],
+            "publishedAt": format_time_str(ts),
+            "timestamp": ts,
+            "url": f"https://www.thepaper.cn/newsDetail_forward_{cont_id}",
+        })
+    return results
+
+
+# =============================================================================
+# 6. 极客公园 (geekpark)
+# =============================================================================
+
+def fetch_geekpark(limit: int = 6) -> list[dict[str, Any]]:
+    raw = http_get("https://mainssl.geekpark.net/api/v2", timeout=10)
+    data = json.loads(raw)
+    posts = data.get("homepage_posts", [])
+    results: list[dict[str, Any]] = []
+    for entry in posts:
+        post = entry.get("post") or {}
+        title = clean_text(post.get("title") or "")
+        if not title or len(title) < 6:
+            continue
+        abstract = clean_editorial_summary(post.get("abstract") or "", title)
+        post_id = str(post.get("id") or title)
+        ts = int(post.get("published_timestamp") or time.time())
+        results.append({
+            "id": make_id("geekpark", post_id),
+            "category": "geekpark",
+            "source": "极客公园",
+            "sourceCode": "GEEK",
+            "title": title,
+            "summary": (abstract or title)[:320],
+            "publishedAt": format_time_str(ts),
+            "timestamp": ts,
+            "url": f"https://www.geekpark.net/news/{post_id}",
+        })
+        if len(results) >= limit:
+            break
+    return results
+
+
+# =============================================================================
+# 7. 机核 (gcores)
+# =============================================================================
+
+def fetch_gcores(limit: int = 6) -> list[dict[str, Any]]:
+    xml_txt = http_get("https://www.gcores.com/rss", timeout=10)
+    return parse_rss_items(
+        xml_txt,
+        category="gcores",
+        source="机核",
+        source_code="GCORES",
+        limit=limit,
+    )
+
+
+# =============================================================================
+# Deduplication & 4-Slot Widget Selection Across 7 Deep Sources
 # =============================================================================
 
 def title_similarity(a: str, b: str) -> float:
@@ -459,47 +561,67 @@ def dedupe_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return unique
 
 
-def pick_best_widget_item(items: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """
-    Pick the highest-signal article from a source for the 4-slot widget:
-      - Prefer titles with real substance (14+ chars -> cleanly fills ~2 readable lines in Card)
-      - Prefer summaries distinct from the title (>= 28 chars)
-    """
-    for it in items:
+def pick_best_widget_item(items: list[dict[str, Any]], exclude_titles: set[str]) -> dict[str, Any] | None:
+    filtered = [
+        it for it in items
+        if not any(title_similarity(it["title"], t) >= 0.6 for t in exclude_titles)
+    ]
+    for it in filtered:
         t_clean = re.sub(r"[。！？.!?…\s]+$", "", it["title"])
         s_clean = re.sub(r"[。！？.!?…\s]+$", "", it["summary"])
-        if len(t_clean) >= 14 and s_clean != t_clean and len(s_clean) >= 28:
+        if len(t_clean) >= 14 and s_clean != t_clean and len(s_clean) >= 24:
             return it
-    for it in items:
+    for it in filtered:
         t_clean = re.sub(r"[。！？.!?…\s]+$", "", it["title"])
         s_clean = re.sub(r"[。！？.!?…\s]+$", "", it["summary"])
-        if s_clean != t_clean and len(s_clean) >= 20:
+        if s_clean != t_clean and len(s_clean) >= 16:
             return it
-    return items[0] if items else None
+    return filtered[0] if filtered else None
 
 
 def build_widget_payload(
-    buckets: list[tuple[str, list[dict[str, Any]]]],
+    source_map: dict[str, list[dict[str, Any]]],
+    hour_slot: int,
 ) -> dict[str, str]:
     """
-    4-Slot Deep News Layout (1-to-1 mapped across 36氪 / 少数派 / 虎嗅 / FT中文网):
-      - Card (352x288): 4 containers (height=56 / 2 lines each, uniform 18px gaps)
-        -> full readable titles (~28-30 CJK chars), instantly understandable!
-      - Expanded (576x288): 4 containers (height=56 / 2 lines each, uniform 20px gaps)
-        -> Line 1: `• 完整标题`, Line 2: `  缩进精华摘要`
+    Pick 4 distinct deep stories from 4 different domains for the 4-slot G2 Dashboard:
+      - Slot 1 (科技/AI深度): rotates between 极客公园 & 36氪
+      - Slot 2 (宏观/时政深度): rotates between FT中文网 & 澎湃新闻
+      - Slot 3 (商业/产品深度): rotates between 虎嗅 & 少数派
+      - Slot 4 (文化/轮换精选): rotates across 机核 / 澎湃新闻 / 少数派 / 36氪
     """
-    picked: list[dict[str, Any] | None] = [pick_best_widget_item(items) for _, items in buckets]
+    slot_groups = [
+        ["geekpark", "36kr"] if hour_slot % 2 == 0 else ["36kr", "geekpark"],
+        ["ft", "thepaper"] if hour_slot % 2 == 0 else ["thepaper", "ft"],
+        ["huxiu", "sspai"] if hour_slot % 2 == 0 else ["sspai", "huxiu"],
+        ["gcores", "thepaper", "sspai", "geekpark", "36kr", "huxiu", "ft"],
+    ]
 
-    # If any source failed, backfill from remaining sources
-    all_fallback = [it for _, items in buckets for it in items]
-    used_titles = {p["title"] for p in picked if p}
+    picked: list[dict[str, Any] | None] = []
+    used_sources: set[str] = set()
+    used_titles: set[str] = set()
+
+    for group in slot_groups:
+        chosen = None
+        for key in group:
+            if key in used_sources:
+                continue
+            cand = pick_best_widget_item(source_map.get(key, []), used_titles)
+            if cand:
+                chosen = cand
+                used_sources.add(key)
+                used_titles.add(cand["title"])
+                break
+        picked.append(chosen)
+
+    # Backfill any empty slot from remaining sources
+    all_fallback = [it for items in source_map.values() for it in items]
     for i, item in enumerate(picked):
         if item is None:
-            for cand in all_fallback:
-                if cand["title"] not in used_titles:
-                    picked[i] = cand
-                    used_titles.add(cand["title"])
-                    break
+            cand = pick_best_widget_item(all_fallback, used_titles)
+            if cand:
+                picked[i] = cand
+                used_titles.add(cand["title"])
 
     def fmt_card_two_lines(idx: int, fallback: str) -> str:
         it = picked[idx] if idx < len(picked) else None
@@ -515,14 +637,14 @@ def build_widget_payload(
         return clamp_utf8_bytes(f"{line1}\n{line2}")
 
     return {
-        "card1": fmt_card_two_lines(0, "暂无36氪深度内容"),
-        "card2": fmt_card_two_lines(1, "暂无少数派内容"),
-        "card3": fmt_card_two_lines(2, "暂无虎嗅深度内容"),
-        "card4": fmt_card_two_lines(3, "暂无FT中文网内容"),
-        "exp1": fmt_exp_two_lines(0, "暂无36氪深度内容"),
-        "exp2": fmt_exp_two_lines(1, "暂无少数派内容"),
-        "exp3": fmt_exp_two_lines(2, "暂无虎嗅深度内容"),
-        "exp4": fmt_exp_two_lines(3, "暂无FT中文网内容"),
+        "card1": fmt_card_two_lines(0, "暂无科技深度内容"),
+        "card2": fmt_card_two_lines(1, "暂无政经深度内容"),
+        "card3": fmt_card_two_lines(2, "暂无商业产品内容"),
+        "card4": fmt_card_two_lines(3, "暂无专题精选内容"),
+        "exp1": fmt_exp_two_lines(0, "暂无科技深度内容"),
+        "exp2": fmt_exp_two_lines(1, "暂无政经深度内容"),
+        "exp3": fmt_exp_two_lines(2, "暂无商业产品内容"),
+        "exp4": fmt_exp_two_lines(3, "暂无专题精选内容"),
     }
 
 
@@ -542,42 +664,41 @@ def main() -> int:
             source_status[name] = {"ok": False, "count": 0, "error": str(exc)[:120]}
             return []
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        f_36kr = pool.submit(safe_run, "36kr", fetch_36kr)
-        f_sspai = pool.submit(safe_run, "sspai", fetch_sspai)
-        f_huxiu = pool.submit(safe_run, "huxiu", fetch_huxiu)
-        f_ft = pool.submit(safe_run, "ft", fetch_ftchinese)
-
-        kr_items = f_36kr.result()
-        sspai_items = f_sspai.result()
-        huxiu_items = f_huxiu.result()
-        ft_items = f_ft.result()
-
-    buckets = [
-        ("36kr", kr_items),
-        ("sspai", sspai_items),
-        ("huxiu", huxiu_items),
-        ("ft", ft_items),
+    fetchers = [
+        ("geekpark", fetch_geekpark),
+        ("36kr", fetch_36kr),
+        ("ft", fetch_ftchinese),
+        ("thepaper", fetch_thepaper),
+        ("huxiu", fetch_huxiu),
+        ("sspai", fetch_sspai),
+        ("gcores", fetch_gcores),
     ]
 
-    # Interleave across all 4 sources so "全部深度" stays rich and varied (max 24 items)
+    source_map: dict[str, list[dict[str, Any]]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=7) as pool:
+        futs = {pool.submit(safe_run, name, fn): name for name, fn in fetchers}
+        for fut, name in futs.items():
+            source_map[name] = fut.result()
+
+    ordered_keys = ["geekpark", "ft", "thepaper", "huxiu", "sspai", "36kr", "gcores"]
     all_items: list[dict[str, Any]] = []
-    max_len = max((len(b[1]) for b in buckets), default=0)
+    max_len = max((len(source_map.get(k, [])) for k in ordered_keys), default=0)
     for i in range(max_len):
-        for _, items in buckets:
+        for k in ordered_keys:
+            items = source_map.get(k, [])
             if i < len(items):
                 all_items.append(items[i])
-    all_items = dedupe_items(all_items)[:24]
+    all_items = dedupe_items(all_items)[:35]
 
     if not all_items:
         print("ERROR: All news sources failed.", file=sys.stderr)
         print(json.dumps(source_status, ensure_ascii=False, indent=2), file=sys.stderr)
         return 1
 
-    widget = build_widget_payload(buckets)
+    widget = build_widget_payload(source_map, hour_slot=now.hour)
 
     payload = {
-        "version": 2,
+        "version": 3,
         "updatedAt": updated_at,
         "updatedTime": hhmm,
         "sources": source_status,
@@ -594,7 +715,7 @@ def main() -> int:
     serialized = json.dumps(payload, ensure_ascii=False, indent=2)
     size_bytes = len(serialized.encode("utf-8"))
     if size_bytes > 240 * 1024:
-        payload["items"] = payload["items"][:16]
+        payload["items"] = payload["items"][:24]
         serialized = json.dumps(payload, ensure_ascii=False, indent=2)
         size_bytes = len(serialized.encode("utf-8"))
 
@@ -602,7 +723,7 @@ def main() -> int:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(serialized + "\n", encoding="utf-8")
 
-    print(f"Generated news.json ({size_bytes} bytes) at {updated_at}")
+    print(f"Generated news.json ({size_bytes} bytes, {len(payload['items'])} items) at {updated_at}")
     print("Sources:", json.dumps(source_status, ensure_ascii=False))
     print("\n--- G2 Card Preview (352x288, 4 readable 2-line titles, 18px gaps) ---")
     for k in ("card1", "card2", "card3", "card4"):

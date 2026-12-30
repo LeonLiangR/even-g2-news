@@ -58,7 +58,15 @@ async function writeStored(bridge: EvenAppBridge | null, key: string, value: str
 }
 
 function parseCategory(raw: string): CategoryKey {
-  if (raw === '36kr' || raw === 'sspai' || raw === 'huxiu' || raw === 'ft') {
+  if (
+    raw === '36kr' ||
+    raw === 'sspai' ||
+    raw === 'huxiu' ||
+    raw === 'ft' ||
+    raw === 'thepaper' ||
+    raw === 'geekpark' ||
+    raw === 'gcores'
+  ) {
     return raw
   }
   return 'all'
