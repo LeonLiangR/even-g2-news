@@ -691,15 +691,15 @@ def detect_ai_provider() -> dict[str, Any] | None:
             "gemini-flash-lite-latest",
             "gemini-3.8-flash",
             "gemini-3.6-flash",
-            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
         ]
         return {
             "kind": "gemini",
             "name": "gemini",
             "key": gemini_key,
             "models": models,
-            "batch_size": 12,
-            "delay_sec": 4.5,
+            "batch_size": 7,
+            "delay_sec": 3.5,
         }
 
     if zhipu_key:
@@ -908,7 +908,7 @@ def call_gemini_batch(
         for attempt in range(2):
             try:
                 req = urllib.request.Request(url, data=data_bytes, headers=headers, method="POST")
-                with urllib.request.urlopen(req, timeout=45) as resp:
+                with urllib.request.urlopen(req, timeout=90) as resp:
                     raw = resp.read().decode("utf-8", errors="ignore")
                 parsed_resp = json.loads(raw)
                 parts = (
@@ -929,6 +929,9 @@ def call_gemini_batch(
                     err_body = e.read().decode("utf-8", errors="ignore")[:220]
                 except Exception:
                     pass
+                if e.code in (500, 502, 503, 504) and attempt == 0:
+                    time.sleep(5)
+                    continue
                 if e.code == 429 and attempt == 0 and "lite" in model_name:
                     time.sleep(6)
                     continue
@@ -938,7 +941,7 @@ def call_gemini_batch(
                     return {}, None, True
                 break
             except Exception as e:
-                if attempt == 0 and "lite" in model_name:
+                if attempt == 0:
                     time.sleep(3)
                     continue
                 errs.append(f"{model_name}: {type(e).__name__}: {e}")
