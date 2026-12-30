@@ -1,13 +1,10 @@
-export type CategoryKey = 'all' | 'tech' | 'finance' | 'sports'
+export type CategoryKey = 'all' | '36kr' | 'sspai' | 'huxiu' | 'ft'
 
 export interface NewsItem {
   id: string
   category: Exclude<CategoryKey, 'all'>
-  categoryLabel: string
   source: string
-  badge: string
-  isImportant: boolean
-  score: number
+  sourceCode: string
   title: string
   summary: string
   publishedAt: string
@@ -20,7 +17,6 @@ export interface WidgetTextPayload {
   card2: string
   card3: string
   card4: string
-  card5: string
   exp1: string
   exp2: string
   exp3: string

@@ -15,6 +15,10 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;')
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
 export class PhoneUI {
   private readonly root: HTMLElement
   private readonly handlers: PhoneUIHandlers
@@ -24,7 +28,7 @@ export class PhoneUI {
   private glassesConnected = false
   private widgetPreviewMode: 'card' | 'expanded' = 'card'
   private loading = false
-  private statusMsg = '正在加载热点新闻...'
+  private statusMsg = 'SYNCING'
   private expandedItemIds = new Set<string>()
 
   constructor(root: HTMLElement, handlers: PhoneUIHandlers) {
@@ -57,98 +61,129 @@ export class PhoneUI {
 
     const cardPreviewHtml = w
       ? `
-        <div class="g2-screen g2-card">
-          <div class="g2-row">${escapeHtml(w.card1)}</div>
-          <div class="g2-row">${escapeHtml(w.card2)}</div>
-          <div class="g2-row">${escapeHtml(w.card3)}</div>
-          <div class="g2-row">${escapeHtml(w.card4)}</div>
-          <div class="g2-row">${escapeHtml(w.card5)}</div>
+        <div class="lens lens-card">
+          <div class="lens-item">${escapeHtml(w.card1)}</div>
+          <div class="lens-item">${escapeHtml(w.card2)}</div>
+          <div class="lens-item">${escapeHtml(w.card3)}</div>
+          <div class="lens-item">${escapeHtml(w.card4)}</div>
         </div>
       `
-      : '<div class="g2-screen g2-card"><div class="g2-dim">等待数据...</div></div>'
+      : '<div class="lens lens-card"><div class="lens-empty">SYNCING FEED...</div></div>'
 
     const expandedPreviewHtml = w
       ? `
-        <div class="g2-screen g2-expanded">
-          <div class="g2-exp-block">${escapeHtml(w.exp1).replace(/\n/g, '<br/>')}</div>
-          <div class="g2-exp-block">${escapeHtml(w.exp2).replace(/\n/g, '<br/>')}</div>
-          <div class="g2-exp-block">${escapeHtml(w.exp3).replace(/\n/g, '<br/>')}</div>
-          <div class="g2-exp-block">${escapeHtml(w.exp4).replace(/\n/g, '<br/>')}</div>
+        <div class="lens lens-expanded">
+          <div class="lens-exp-item">${escapeHtml(w.exp1).replace(/\n/g, '<br/>')}</div>
+          <div class="lens-exp-item">${escapeHtml(w.exp2).replace(/\n/g, '<br/>')}</div>
+          <div class="lens-exp-item">${escapeHtml(w.exp3).replace(/\n/g, '<br/>')}</div>
+          <div class="lens-exp-item">${escapeHtml(w.exp4).replace(/\n/g, '<br/>')}</div>
         </div>
       `
-      : '<div class="g2-screen g2-expanded"><div class="g2-dim">等待数据...</div></div>'
+      : '<div class="lens lens-expanded"><div class="lens-empty">SYNCING FEED...</div></div>'
 
-    const tabsHtml = CATEGORIES.map(
-      (c) =>
-        `<button class="tab-btn ${c.key === this.category ? 'active' : ''}" data-cat="${c.key}">${escapeHtml(c.short)}</button>`,
-    ).join('')
+    const pillsHtml = CATEGORIES.map((c) => {
+      const count =
+        c.key === 'all'
+          ? (this.payload?.items.length ?? 0)
+          : (this.payload?.items.filter((i) => i.category === c.key).length ?? 0)
+      return `
+        <button class="pill ${c.key === this.category ? 'active' : ''}" data-cat="${c.key}">
+          <span>${escapeHtml(c.short)}</span>
+          <span class="pill-count">${pad2(count)}</span>
+        </button>
+      `
+    }).join('')
 
     const listHtml = items.length
       ? items
-          .map((item) => {
+          .map((item, idx) => {
             const isOpen = this.expandedItemIds.has(item.id)
             return `
-              <article class="news-card ${isOpen ? 'open' : ''}" data-item-id="${escapeHtml(item.id)}">
-                <div class="news-meta">
-                  <span class="tag tag-${item.category}">${escapeHtml(item.categoryLabel)}</span>
-                  <span class="source">${escapeHtml(item.source)}</span>
-                  <span class="badge ${item.isImportant ? 'important' : ''}">${escapeHtml(item.badge)}</span>
-                  <span class="time">${escapeHtml(item.publishedAt)}</span>
+              <article class="article ${isOpen ? 'open' : ''}" data-item-id="${escapeHtml(item.id)}">
+                <div class="article-index">${pad2(idx + 1)}</div>
+                <div class="article-main">
+                  <div class="article-meta">
+                    <span class="source-code">${escapeHtml(item.sourceCode || item.source)}</span>
+                    <span class="dot-sep">·</span>
+                    <span class="source-name">${escapeHtml(item.source)}</span>
+                    <span class="article-time">${escapeHtml(item.publishedAt)}</span>
+                  </div>
+                  <h3 class="article-title">${escapeHtml(item.title)}</h3>
+                  ${
+                    isOpen
+                      ? `<div class="article-body">
+                           <p class="article-summary">${escapeHtml(item.summary)}</p>
+                           ${
+                             item.url
+                               ? `<a class="read-link" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">阅读原文 ↗</a>`
+                               : ''
+                           }
+                         </div>`
+                      : ''
+                  }
                 </div>
-                <h3 class="news-title">${escapeHtml(item.title)}</h3>
-                ${
-                  isOpen
-                    ? `<p class="news-summary">${escapeHtml(item.summary)}</p>
-                       <a class="news-link" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">查看原文 →</a>`
-                    : `<p class="news-hint">点击展开摘要</p>`
-                }
               </article>
             `
           })
           .join('')
-      : `<div class="empty-state">${escapeHtml(this.statusMsg)}</div>`
+      : `<div class="empty-box">暂无内容</div>`
 
+    const isLive = this.statusMsg === 'LIVE'
     this.root.innerHTML = `
-      <div class="container">
-        <header class="topbar">
-          <div>
-            <h1>热点快讯 · Even G2</h1>
-            <p class="subtitle">
-              ${this.glassesConnected ? '● G2 眼镜已连接' : '○ 浏览器预览模式'}
-              · ${this.payload ? `数据 ${escapeHtml(this.payload.updatedTime)}` : ''}${this.statusMsg ? ` · ${escapeHtml(this.statusMsg)}` : ''}
-            </p>
+      <div class="shell">
+        <header class="masthead">
+          <div class="masthead-left">
+            <div class="eyebrow">
+              <span class="status-dot ${this.loading ? 'pulsing' : isLive ? 'live' : ''}"></span>
+              <span>EVEN G2 // ${this.glassesConnected ? 'LINKED' : 'PREVIEW'}</span>
+              <span class="dot-sep">·</span>
+              <span>${escapeHtml(this.payload?.updatedTime ?? '--:--')}</span>
+            </div>
+            <h1 class="brand">深度日报</h1>
           </div>
-          <button id="btn-refresh" class="btn-primary" ${this.loading ? 'disabled' : ''}>
-            ${this.loading ? '刷新中…' : '刷新'}
+          <button id="btn-refresh" class="icon-pill" ${this.loading ? 'disabled' : ''}>
+            <span class="refresh-glyph ${this.loading ? 'spin' : ''}">↻</span>
+            <span>${this.loading ? '同步中' : '刷新'}</span>
           </button>
         </header>
 
-        <section class="panel">
-          <div class="panel-head">
-            <span class="panel-title">G2 看板实景模拟</span>
-            <div class="seg">
-              <button class="seg-btn ${this.widgetPreviewMode === 'card' ? 'active' : ''}" data-mode="card">卡片(仅标题)</button>
-              <button class="seg-btn ${this.widgetPreviewMode === 'expanded' ? 'active' : ''}" data-mode="expanded">展开(看摘要)</button>
+        <section class="hardware-card">
+          <div class="hardware-head">
+            <div class="hardware-label">
+              <span class="mono-tag">WAVEGUIDE</span>
+              <span class="hardware-sub">看板实时预览</span>
+            </div>
+            <div class="segment">
+              <button class="seg-btn ${this.widgetPreviewMode === 'card' ? 'active' : ''}" data-mode="card">卡片 4条</button>
+              <button class="seg-btn ${this.widgetPreviewMode === 'expanded' ? 'active' : ''}" data-mode="expanded">展开摘要</button>
             </div>
           </div>
-          <div class="g2-wrap">
+
+          <div class="lens-stage">
             ${this.widgetPreviewMode === 'card' ? cardPreviewHtml : expandedPreviewHtml}
           </div>
-          <p class="gesture-tip">
-            眼镜插件操作：上下滑动选新闻 · 轻点看摘要 · 详情页下滑翻页/轻点下一条 · 双击返回 · 轻点长按呼出频道菜单
-          </p>
+
+          <div class="gesture-grid">
+            <div class="gesture-cell"><span class="g-key">滑动</span><span class="g-val">切条 / 翻页</span></div>
+            <div class="gesture-cell"><span class="g-key">轻点</span><span class="g-val">看摘要 / 下篇</span></div>
+            <div class="gesture-cell"><span class="g-key">双击</span><span class="g-val">返回 / 退出</span></div>
+            <div class="gesture-cell"><span class="g-key">长按</span><span class="g-val">切源 / 刷新</span></div>
+          </div>
         </section>
 
-        <section class="tabs">${tabsHtml}</section>
+        <nav class="filter-bar" aria-label="信息源筛选">${pillsHtml}</nav>
 
-        <section class="news-list">${listHtml}</section>
+        <section class="feed">${listHtml}</section>
 
-        <details class="settings-panel">
-          <summary>数据源设置（GitHub Pages JSON）</summary>
-          <div class="settings-body">
-            <label for="feed-url-input">news.json 地址（留空自动读取默认源）</label>
-            <input id="feed-url-input" type="url" value="${escapeHtml(this.feedUrl)}" placeholder="https://你的用户名.github.io/even-g2-news/news.json" />
-            <button id="btn-save-url" class="btn-secondary">保存并刷新</button>
+        <details class="config-drawer">
+          <summary>
+            <span>数据源配置</span>
+            <span class="mono-tag">JSON FEED</span>
+          </summary>
+          <div class="config-body">
+            <label for="feed-url-input">自定义 news.json 地址（留空使用默认源）</label>
+            <input id="feed-url-input" type="url" value="${escapeHtml(this.feedUrl)}" placeholder="https://leonliangr.github.io/even-g2-news/news.json" />
+            <button id="btn-save-url" class="save-btn">保存并同步</button>
           </div>
         </details>
       </div>
@@ -170,17 +205,17 @@ export class PhoneUI {
       })
     })
 
-    this.root.querySelectorAll<HTMLButtonElement>('.tab-btn').forEach((btn) => {
+    this.root.querySelectorAll<HTMLButtonElement>('.pill').forEach((btn) => {
       btn.addEventListener('click', () => {
         const cat = (btn.dataset.cat ?? 'all') as CategoryKey
         this.handlers.onSelectCategory(cat)
       })
     })
 
-    this.root.querySelectorAll<HTMLElement>('.news-card').forEach((card) => {
-      card.addEventListener('click', (e) => {
+    this.root.querySelectorAll<HTMLElement>('.article').forEach((el) => {
+      el.addEventListener('click', (e) => {
         if ((e.target as HTMLElement).closest('a')) return
-        const id = card.dataset.itemId
+        const id = el.dataset.itemId
         if (!id) return
         if (this.expandedItemIds.has(id)) {
           this.expandedItemIds.delete(id)

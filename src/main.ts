@@ -57,6 +57,13 @@ async function writeStored(bridge: EvenAppBridge | null, key: string, value: str
   }
 }
 
+function parseCategory(raw: string): CategoryKey {
+  if (raw === '36kr' || raw === 'sspai' || raw === 'huxiu' || raw === 'ft') {
+    return raw
+  }
+  return 'all'
+}
+
 async function bootstrap(): Promise<void> {
   const root = document.getElementById('app')
   if (!root) return
@@ -64,22 +71,16 @@ async function bootstrap(): Promise<void> {
   const bridge = await tryConnectEvenBridge()
   const savedUrl = await readStored(bridge, STORAGE_KEY_FEED_URL)
   const savedCatRaw = await readStored(bridge, STORAGE_KEY_CATEGORY)
-  let currentCategory: CategoryKey =
-    savedCatRaw === 'tech' || savedCatRaw === 'finance' || savedCatRaw === 'sports'
-      ? savedCatRaw
-      : 'all'
+  let currentCategory: CategoryKey = parseCategory(savedCatRaw)
   let currentFeedUrl = savedUrl
 
-  // Show bundled snapshot immediately so glasses never hang on a loading screen
   const initialPayload = getBundledFallbackFeed()
   let reader: G2NewsReader | null = null
 
   const refresh = async (): Promise<void> => {
-    ui.setState({ loading: true, statusMsg: '正在拉取最新热点...' })
+    ui.setState({ loading: true, statusMsg: 'SYNCING' })
     const result = await fetchNewsFeed(currentFeedUrl)
-    const status = result.isFallback
-      ? `离线缓存 (${result.errorDetail ?? '网络异常'})`
-      : `在线已同步`
+    const status = result.isFallback ? 'CACHED' : 'LIVE'
     ui.setState({
       payload: result.payload,
       loading: false,
@@ -110,7 +111,7 @@ async function bootstrap(): Promise<void> {
     feedUrl: currentFeedUrl,
     glassesConnected: Boolean(bridge),
     loading: true,
-    statusMsg: '正在同步最新热点...',
+    statusMsg: 'SYNCING',
   })
 
   if (bridge) {

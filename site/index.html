@@ -21,8 +21,8 @@
         .then(d => {
           document.getElementById('preview').textContent =
             '更新时间：' + d.updatedAt + '\n\n' +
-            '=== 卡片视图 (5条单行标题) ===\n' +
-            [d.widget.card1, d.widget.card2, d.widget.card3, d.widget.card4, d.widget.card5].join('\n\n') +
+            '=== 卡片视图 (4条完整标题 · 36氪/少数派/虎嗅/FT中文网) ===\n' +
+            [d.widget.card1, d.widget.card2, d.widget.card3, d.widget.card4].join('\n\n') +
             '\n\n=== 展开视图 (4条标题 + 摘要) ===\n' +
             [d.widget.exp1, d.widget.exp2, d.widget.exp3, d.widget.exp4].join('\n\n');
         })

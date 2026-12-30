@@ -1,50 +1,41 @@
 {
   "card": {
-    "containerTotalNum": 5,
+    "containerTotalNum": 4,
     "textObject": [
       {
         "containerID": 1,
         "containerName": "card_1",
         "xPosition": 12,
-        "yPosition": 22,
+        "yPosition": 4,
         "width": 328,
-        "height": 28,
+        "height": 56,
         "content": ""
       },
       {
         "containerID": 2,
         "containerName": "card_2",
         "xPosition": 12,
-        "yPosition": 76,
+        "yPosition": 78,
         "width": 328,
-        "height": 28,
+        "height": 56,
         "content": ""
       },
       {
         "containerID": 3,
         "containerName": "card_3",
         "xPosition": 12,
-        "yPosition": 130,
+        "yPosition": 152,
         "width": 328,
-        "height": 28,
+        "height": 56,
         "content": ""
       },
       {
         "containerID": 4,
         "containerName": "card_4",
         "xPosition": 12,
-        "yPosition": 184,
+        "yPosition": 226,
         "width": 328,
-        "height": 28,
-        "content": ""
-      },
-      {
-        "containerID": 5,
-        "containerName": "card_5",
-        "xPosition": 12,
-        "yPosition": 238,
-        "width": 328,
-        "height": 28,
+        "height": 56,
         "content": ""
       }
     ],
