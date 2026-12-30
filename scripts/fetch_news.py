@@ -95,18 +95,18 @@ def clean_editorial_summary(summary: str, title: str) -> str:
     boilerplate_patterns = [
         r"^本文来自微信公众号[：:]\s*[^，。,\s]{1,30}(?:\s*（[^）]{1,30}）)?[，,\s]*",
         r"^作者[：:]\s*[^，。,\s]{1,24}[，,\s]*",
+        r"^文\s*/\s*[^，。,\s]{1,20}[，,\s]*",
         r"^编辑[：:]\s*[^，。,\s]{1,24}[，,\s]*",
         r"^出品[：:]\s*[^，。,\s]{1,24}[，,\s]*",
         r"^来源[：:]\s*[^，。,\s]{1,24}[，,\s]*",
-        r"^题图来自[：:]\s*[^，。,\s]{1,30}[，。,\s]*",
-        r"^头图来自[：:]\s*[^，。,\s]{1,30}[，。,\s]*",
+        r"^(?:题图|头图|图片|封面)(?:来自|来源)[：:]\s*(?:[^\s，。]{1,20}\s+)?[^\s，。]{1,20}\s+",
         r"^原文标题[：:]\s*《[^》]{1,60}》[，。,\s]*",
         r"^嘉宾[：:]\s*[^，。,\s]{1,30}(?:[、,，/]\s*[^，。,\s]{1,20})*\s*",
         r"^主播[：:]\s*[^，。,\s]{1,30}(?:[、,，/]\s*[^，。,\s]{1,20})*\s*",
         r"^(?:封面|剪辑|后期|封面/剪辑/后期|剪辑/后期)[：:]\s*[^\s]{1,24}\s*",
         r"^36氪获悉[，,：:]\s*",
     ]
-    for _ in range(5):
+    for _ in range(6):
         changed = False
         for pat in boilerplate_patterns:
             ns = re.sub(pat, "", s).strip()
@@ -118,6 +118,42 @@ def clean_editorial_summary(summary: str, title: str) -> str:
 
     s = re.sub(r"\s*(查看全文|阅读全文|点击查看原文|点击阅读原文)\s*>?$", "", s).strip()
     return s
+
+
+def smart_sentence_clip(text: str, target_min: int = 95, target_max: int = 158) -> str:
+    """
+    Clip long article bodies cleanly at a complete sentence boundary (`。！？`)
+    so every summary fits comfortably on 1 G2 detail screen (~6-7 lines, 110-158 chars)
+    without breaking mid-sentence or spilling across 2+ awkward pages.
+    """
+    s = clean_text(text)
+    if len(s) <= target_max:
+        return s
+
+    window = s[:target_max]
+    # Find last strong sentence ending inside [target_min .. target_max]
+    best_end = -1
+    for m in re.finditer(r"[。！？!?](?:[”」』）\)])?", window):
+        if m.end() >= target_min:
+            best_end = m.end()
+    if best_end != -1:
+        return window[:best_end].strip()
+
+    # Otherwise allow extending slightly (up to +24 chars) to finish the current sentence cleanly
+    ext_window = s[: target_max + 24]
+    m_next = re.search(r"[。！？!?](?:[”」』）\)])?", ext_window[target_min:])
+    if m_next:
+        return ext_window[: target_min + m_next.end()].strip()
+
+    # Fallback: last clause boundary (comma / semicolon / colon)
+    best_clause = -1
+    for m in re.finditer(r"[，；：,;]", window):
+        if m.end() >= target_min:
+            best_clause = m.start()
+    if best_clause != -1:
+        return window[:best_clause].strip() + "…"
+
+    return window.rstrip(" ，、；：,.") + "…"
 
 
 def char_px_width(ch: str) -> float:
@@ -233,6 +269,7 @@ def parse_rss_items(
         summary = clean_editorial_summary(desc_raw, title)
         if len(summary) < 12:
             summary = title
+        summary = smart_sentence_clip(summary)
         link = clean_text(node.findtext("link") or "")
         ts = parse_rss_pubdate(node.findtext("pubDate"))
         results.append({
@@ -241,7 +278,7 @@ def parse_rss_items(
             "source": source,
             "sourceCode": source_code,
             "title": title,
-            "summary": summary[:320],
+            "summary": summary,
             "publishedAt": format_time_str(ts),
             "timestamp": ts,
             "url": link,
@@ -293,7 +330,7 @@ def fetch_36kr(limit: int = 6) -> list[dict[str, Any]]:
                     "source": "36氪",
                     "sourceCode": "36KR",
                     "title": title,
-                    "summary": (content or title)[:320],
+                    "summary": smart_sentence_clip(content or title),
                     "publishedAt": format_time_str(pub_sec),
                     "timestamp": pub_sec,
                     "url": f"https://www.36kr.com/newsflashes/{item_id}",
@@ -351,10 +388,23 @@ def fetch_36kr(limit: int = 6) -> list[dict[str, Any]]:
 
 
 # =============================================================================
-# 2. 少数派 (sspai)
+# 2. 少数派 (sspai) — RSS/API + full intro enrichment so summaries fill 1 G2 page
 # =============================================================================
 
+def fetch_sspai_body(art_id: str) -> str:
+    try:
+        raw = http_get(
+            f"https://sspai.com/api/v1/article/info/get?id={art_id}&view=second",
+            timeout=8,
+        )
+        body = json.loads(raw).get("data", {}).get("body") or ""
+        return clean_editorial_summary(body, "")
+    except Exception:
+        return ""
+
+
 def fetch_sspai(limit: int = 6) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
     try:
         xml_txt = http_get("https://sspai.com/feed", timeout=10)
         items = parse_rss_items(
@@ -364,38 +414,53 @@ def fetch_sspai(limit: int = 6) -> list[dict[str, Any]]:
             source_code="SSPAI",
             limit=limit,
         )
-        if items:
-            return items
     except Exception:
         pass
 
-    raw = http_get(
-        "https://sspai.com/api/v1/article/index/page/get?limit=10&offset=0&created_at=0",
-        timeout=10,
-    )
-    data = json.loads(raw).get("data", [])
-    results: list[dict[str, Any]] = []
-    for entry in data:
-        title = clean_text(entry.get("title") or "")
-        summary = clean_editorial_summary(entry.get("summary") or "", title)
-        if not title:
-            continue
-        ts = int(entry.get("released_time") or time.time())
-        art_id = entry.get("id") or title
-        results.append({
-            "id": make_id("sspai", str(art_id)),
-            "category": "sspai",
-            "source": "少数派",
-            "sourceCode": "SSPAI",
-            "title": title,
-            "summary": (summary or title)[:320],
-            "publishedAt": format_time_str(ts),
-            "timestamp": ts,
-            "url": f"https://sspai.com/post/{art_id}",
-        })
-        if len(results) >= limit:
-            break
-    return results
+    if not items:
+        raw = http_get(
+            "https://sspai.com/api/v1/article/index/page/get?limit=10&offset=0&created_at=0",
+            timeout=10,
+        )
+        data = json.loads(raw).get("data", [])
+        for entry in data:
+            title = clean_text(entry.get("title") or "")
+            summary = clean_editorial_summary(entry.get("summary") or "", title)
+            if not title:
+                continue
+            ts = int(entry.get("released_time") or time.time())
+            art_id = str(entry.get("id") or "")
+            items.append({
+                "id": make_id("sspai", art_id or title),
+                "category": "sspai",
+                "source": "少数派",
+                "sourceCode": "SSPAI",
+                "title": title,
+                "summary": smart_sentence_clip(summary or title),
+                "publishedAt": format_time_str(ts),
+                "timestamp": ts,
+                "url": f"https://sspai.com/post/{art_id}",
+            })
+            if len(items) >= limit:
+                break
+
+    # Enrich short RSS intros (< 90 chars) with opening paragraphs from article info API
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        futs = {}
+        for idx, it in enumerate(items):
+            if len(it["summary"]) < 90:
+                m = re.search(r"/post/(\d+)", it["url"])
+                if m:
+                    futs[pool.submit(fetch_sspai_body, m.group(1))] = idx
+        for fut, idx in futs.items():
+            try:
+                body = fut.result()
+                if len(body) > len(items[idx]["summary"]):
+                    items[idx]["summary"] = smart_sentence_clip(body)
+            except Exception:
+                pass
+
+    return items
 
 
 # =============================================================================
@@ -436,17 +501,29 @@ def fetch_ftchinese(limit: int = 6) -> list[dict[str, Any]]:
 
 
 # =============================================================================
-# 5. 澎湃新闻 (thepaper)
+# 5. 澎湃新闻 (thepaper) — full __NEXT_DATA__ article body intro (no 80-char cutoff)
 # =============================================================================
 
 def fetch_thepaper_detail_summary(cont_id: str) -> str:
     try:
         html_doc = http_get(f"https://www.thepaper.cn/newsDetail_forward_{cont_id}", timeout=8)
+        m_next = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html_doc, re.S)
+        if m_next:
+            nd = json.loads(m_next.group(1))
+            cd = (
+                nd.get("props", {})
+                .get("pageProps", {})
+                .get("detailData", {})
+                .get("contentDetail", {})
+            )
+            body = clean_editorial_summary(cd.get("content") or cd.get("summary") or "", "")
+            if len(body) >= 24:
+                return smart_sentence_clip(body)
         m = re.search(r'<meta name="description" content="([^"]+)"', html_doc)
         if m:
             txt = clean_editorial_summary(m.group(1), "")
             if len(txt) >= 16:
-                return txt[:320]
+                return smart_sentence_clip(txt)
         return ""
     except Exception:
         return ""
@@ -484,7 +561,7 @@ def fetch_thepaper(limit: int = 6) -> list[dict[str, Any]]:
             "source": "澎湃新闻",
             "sourceCode": "PAPER",
             "title": title,
-            "summary": summary[:320],
+            "summary": smart_sentence_clip(summary),
             "publishedAt": format_time_str(ts),
             "timestamp": ts,
             "url": f"https://www.thepaper.cn/newsDetail_forward_{cont_id}",
@@ -493,8 +570,17 @@ def fetch_thepaper(limit: int = 6) -> list[dict[str, Any]]:
 
 
 # =============================================================================
-# 6. 极客公园 (geekpark)
+# 6. 极客公园 (geekpark) — v2 list + v1 post detail intro (replaces 1-line abstract)
 # =============================================================================
+
+def fetch_geekpark_body(post_id: str) -> str:
+    try:
+        raw = http_get(f"https://mainssl.geekpark.net/api/v1/posts/{post_id}", timeout=8)
+        content = json.loads(raw).get("post", {}).get("content") or ""
+        return clean_editorial_summary(content, "")
+    except Exception:
+        return ""
+
 
 def fetch_geekpark(limit: int = 6) -> list[dict[str, Any]]:
     raw = http_get("https://mainssl.geekpark.net/api/v2", timeout=10)
@@ -507,21 +593,40 @@ def fetch_geekpark(limit: int = 6) -> list[dict[str, Any]]:
         if not title or len(title) < 6:
             continue
         abstract = clean_editorial_summary(post.get("abstract") or "", title)
-        post_id = str(post.get("id") or title)
+        post_id = str(post.get("id") or "")
         ts = int(post.get("published_timestamp") or time.time())
         results.append({
-            "id": make_id("geekpark", post_id),
+            "id": make_id("geekpark", post_id or title),
             "category": "geekpark",
             "source": "极客公园",
             "sourceCode": "GEEK",
             "title": title,
-            "summary": (abstract or title)[:320],
+            "summary": smart_sentence_clip(abstract or title),
             "publishedAt": format_time_str(ts),
             "timestamp": ts,
             "url": f"https://www.geekpark.net/news/{post_id}",
+            "_post_id": post_id,
         })
         if len(results) >= limit:
             break
+
+    # Enrich short 1-line abstracts with opening prose from /api/v1/posts/{id}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        futs = {
+            pool.submit(fetch_geekpark_body, it["_post_id"]): idx
+            for idx, it in enumerate(results)
+            if it.get("_post_id") and len(it["summary"]) < 90
+        }
+        for fut, idx in futs.items():
+            try:
+                body = fut.result()
+                if len(body) > len(results[idx]["summary"]):
+                    results[idx]["summary"] = smart_sentence_clip(body)
+            except Exception:
+                pass
+
+    for r in results:
+        r.pop("_post_id", None)
     return results
 
 
